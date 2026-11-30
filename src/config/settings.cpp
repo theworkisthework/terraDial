@@ -58,6 +58,11 @@ namespace Config
         settings.spiroInJobs = prefs.getBool("spiroJobs", true);
         settings.lightTheme = prefs.getBool("lightTheme", false);
         settings.spiroHome = prefs.getBool("spiroHome", true);
+        settings.meshPoints = prefs.getUChar("meshPts", 3);
+        if (settings.meshPoints < MESH_POINTS_MIN || settings.meshPoints > MESH_POINTS_MAX) settings.meshPoints = 3;
+        settings.bedWidthMm = prefs.getUShort("bedW", 594);
+        settings.bedHeightMm = prefs.getUShort("bedH", 420);
+        settings.bedCentreOrigin = prefs.getBool("bedCentre", false);
         copyToBuf(settings.penUpCmd, sizeof(settings.penUpCmd), prefs.getString("penUpCmd", PEN_UP_CMD));
         copyToBuf(settings.penDownCmd, sizeof(settings.penDownCmd), prefs.getString("penDownCmd", PEN_DOWN_CMD));
         copyToBuf(settings.wifiSsid, sizeof(settings.wifiSsid), prefs.getString("wifiSsid", WIFI_SSID));
@@ -80,6 +85,10 @@ namespace Config
         prefs.putBool("spiroJobs", settings.spiroInJobs);
         prefs.putBool("lightTheme", settings.lightTheme);
         prefs.putBool("spiroHome", settings.spiroHome);
+        prefs.putUChar("meshPts", settings.meshPoints);
+        prefs.putUShort("bedW", settings.bedWidthMm);
+        prefs.putUShort("bedH", settings.bedHeightMm);
+        prefs.putBool("bedCentre", settings.bedCentreOrigin);
         prefs.putString("penUpCmd", settings.penUpCmd);
         prefs.putString("penDownCmd", settings.penDownCmd);
         prefs.putString("wifiSsid", settings.wifiSsid);

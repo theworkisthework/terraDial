@@ -385,6 +385,9 @@ void FluidNCClient::demoUpdate()
     }
     sim_.tick(simSink, this);
 
+    // Nothing reaches the machine in demo: an upload just succeeds.
+    if (uploadState_ == UploadState::Pending) uploadState_ = UploadState::Ok;
+
     // Held mid-job like the real thing, so demo shows what you'd see.
     if (fileListRequested_ && !listingUnsafe())
     {
@@ -470,6 +473,7 @@ void FluidNCClient::update()
     servicePendingHome(); // may enqueue, so before the drain
     drainCommandQueue();
     wsClient.loop();
+    serviceUpload();
     if (fileListRequested_)
     {
         if (listingUnsafe())
@@ -498,6 +502,69 @@ bool FluidNCClient::listingUnsafe() const
     if (!demoActive_ && status_.connected && m == MachineMode::Boot && now - wsConnectedAt_ < FIRST_STATUS_WAIT_MS)
         return true;
     return false;
+}
+
+bool FluidNCClient::requestSdUpload(const char *name, const String &content)
+{
+    if (uploadSending_ || !fileMutex_) return false;
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+    strncpy(uploadName_, name, sizeof(uploadName_) - 1);
+    uploadName_[sizeof(uploadName_) - 1] = '\0';
+    uploadBody_ = content;
+    uploadState_ = UploadState::Pending;
+    xSemaphoreGive(fileMutex_);
+    return true;
+}
+
+// networkTask only. Held while the machine is busy, like a listing: an
+// HTTP request mid-job can take FluidNC 4.0.x's connections (and the job)
+// down, and 4.1 refuses HTTP mid-motion anyway.
+void FluidNCClient::serviceUpload()
+{
+    if (uploadState_ != UploadState::Pending || listingUnsafe()) return;
+    char name[sizeof(uploadName_)];
+    String body;
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) != pdTRUE) return;
+    strcpy(name, uploadName_);
+    body = uploadBody_;
+    uploadSending_ = true;
+    xSemaphoreGive(fileMutex_);
+
+    bool ok = postSdFile(name, body);
+    uploadSending_ = false;
+    uploadState_ = ok ? UploadState::Ok : UploadState::Failed;
+}
+
+// The form terraForge's uploadFile() sends, which FluidNC 3.x and 4.x both
+// take: a "path" field naming the folder, then the file part, whose
+// filename is where FluidNC writes it.
+bool FluidNCClient::postSdFile(const char *name, const String &content)
+{
+    String boundary = "----terraDial" + String(millis());
+    String body;
+    body.reserve(content.length() + 300);
+    body += "--" + boundary + "\r\n";
+    body += "Content-Disposition: form-data; name=\"path\"\r\n\r\n/\r\n";
+    body += "--" + boundary + "\r\n";
+    body += "Content-Disposition: form-data; name=\"file\"; filename=\"";
+    body += name;
+    body += "\"\r\nContent-Type: application/json\r\n\r\n";
+    body += content;
+    body += "\r\n--" + boundary + "--\r\n";
+
+    String url = "http://" + resolvedIp_.toString() + ":" + String(httpPort_) + "/upload";
+    HTTPClient http;
+    http.setTimeout(10000);
+    http.setConnectTimeout(3000);
+    int code = -1;
+    if (http.begin(url))
+    {
+        http.addHeader("Content-Type", "multipart/form-data; boundary=" + boundary);
+        code = http.POST(body);
+        http.end();
+    }
+    Serial.printf("[fluidnc] upload /%s (%u bytes): HTTP %d\n", name, (unsigned)content.length(), code);
+    return code >= 200 && code < 300;
 }
 
 // Blocks the network task for the length of one HTTP request, which is
@@ -777,14 +844,17 @@ void FluidNCClient::handleLine(char *line)
     applyState(line + 1);
     *end = saved;
 
-    static float wcoX = 0, wcoY = 0, wcoZ = 0;
+    float &wcoX = status_.wcoX, &wcoY = status_.wcoY, &wcoZ = status_.wcoZ;
     char *wco = strstr(end, "WCO:");
-    if (wco) sscanf(wco + 4, "%f,%f,%f", &wcoX, &wcoY, &wcoZ);
+    if (wco && sscanf(wco + 4, "%f,%f,%f", &wcoX, &wcoY, &wcoZ) == 3) status_.haveWco = true;
 
     char *wpos = strstr(end, "WPos:");
     if (wpos)
     {
         sscanf(wpos + 5, "%f,%f,%f", &status_.wposX, &status_.wposY, &status_.wposZ);
+        status_.mposX = status_.wposX + wcoX;
+        status_.mposY = status_.wposY + wcoY;
+        status_.mposZ = status_.wposZ + wcoZ;
         status_.havePos = true;
     }
     else
@@ -794,6 +864,9 @@ void FluidNCClient::handleLine(char *line)
         {
             float mx, my, mz;
             sscanf(mpos + 5, "%f,%f,%f", &mx, &my, &mz);
+            status_.mposX = mx;
+            status_.mposY = my;
+            status_.mposZ = mz;
             status_.wposX = mx - wcoX;
             status_.wposY = my - wcoY;
             status_.wposZ = mz - wcoZ;

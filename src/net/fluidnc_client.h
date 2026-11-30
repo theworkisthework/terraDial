@@ -21,6 +21,12 @@ struct FluidNCStatus
 
     bool havePos = false;
     float wposX = 0, wposY = 0, wposZ = 0;
+    // Machine position, and the work offset (WCO) last reported -- FluidNC
+    // only sends WCO every so often, so it's latched. Bed mesh probing
+    // measures heights in machine Z, which no work offset can skew.
+    float mposX = 0, mposY = 0, mposZ = 0;
+    bool haveWco = false;
+    float wcoX = 0, wcoY = 0, wcoZ = 0;
 
     // -1 when FluidNC isn't reporting an SD job percentage (e.g. not
     // running from SD, or this firmware build doesn't emit the field --
@@ -164,6 +170,14 @@ public:
     // the job ends.
     bool fileListHeld() const { return fileListRequested_ && listingUnsafe(); }
 
+    // Writes a small text file to the SD card root (POST /upload, the same
+    // multipart form terraForge sends). UI-thread safe: the request is
+    // handed to networkTask; follow it with uploadState(). Starting another
+    // supersedes one not yet sent. False if one is already being sent.
+    enum class UploadState : uint8_t { None, Pending, Ok, Failed };
+    bool requestSdUpload(const char *name, const String &content);
+    UploadState uploadState() const { return uploadState_; }
+
     // Internal: bridges the C-style WebSocketsClient event callback back
     // into this instance. Public only because the trampoline needs it;
     // not part of the intended API surface.
@@ -212,6 +226,14 @@ private:
     uint32_t wsConnectedAt_ = 0;
     static const uint32_t FIRST_STATUS_WAIT_MS = 2000;
     bool listHoldLogged_ = false;
+
+    // A pending SD upload; name and body guarded by fileMutex_.
+    volatile UploadState uploadState_ = UploadState::None;
+    volatile bool uploadSending_ = false;
+    char uploadName_[64] = "";
+    String uploadBody_;
+    void serviceUpload();
+    bool postSdFile(const char *name, const String &content);
 
     // Room for a status report carrying a full-length job path in its SD:
     // field, on top of the position and feed fields.

@@ -728,6 +728,132 @@ else if (WiFi.status() != WL_CONNECTED)
         lv_obj_set_style_text_color(hint, Palette::textFaint(), 0);
     }
 
+    // ---- Bed mesh: the grid and bed the calibration covers ----
+    // The bed is in the work coordinates terraForge's jobs use, so these
+    // need to match the machine profile there (bed width/height, origin) or
+    // the mesh won't line up with the drawing.
+    lv_obj_t *meshChips[MESH_POINTS_MAX - MESH_POINTS_MIN + 1] = {nullptr};
+    lv_obj_t *meshChipLbls[MESH_POINTS_MAX - MESH_POINTS_MIN + 1] = {nullptr};
+    lv_obj_t *bedWLbl = nullptr;
+    lv_obj_t *bedHLbl = nullptr;
+    char bedWBuf[8];
+    char bedHBuf[8];
+
+    void restyleMeshChips()
+    {
+        for (int i = 0; i <= MESH_POINTS_MAX - MESH_POINTS_MIN; i++)
+        {
+            bool sel = Config::get().meshPoints == MESH_POINTS_MIN + i;
+            lv_obj_set_style_bg_color(meshChips[i], sel ? Palette::accent() : Palette::bgPanel(), 0);
+            lv_obj_set_style_text_color(meshChipLbls[i], sel ? Palette::accentFg() : Palette::textMuted(), 0);
+        }
+    }
+
+    void meshChipCb(lv_event_t *e)
+    {
+        Config::get().meshPoints = (uint8_t)(MESH_POINTS_MIN + (int)(intptr_t)lv_event_get_user_data(e));
+        Config::save();
+        restyleMeshChips();
+    }
+
+    void refreshBedLabels()
+    {
+        snprintf(bedWBuf, sizeof(bedWBuf), "%u", Config::get().bedWidthMm);
+        snprintf(bedHBuf, sizeof(bedHBuf), "%u", Config::get().bedHeightMm);
+        lv_label_set_text(bedWLbl, bedWBuf);
+        lv_label_set_text(bedHLbl, bedHBuf);
+    }
+
+    // The keyboard writes the text; this turns it back into millimetres,
+    // ignoring anything that isn't a sensible size.
+    void bedSizeSaved()
+    {
+        long w = atol(bedWBuf), h = atol(bedHBuf);
+        if (w >= 10 && w <= 5000) Config::get().bedWidthMm = (uint16_t)w;
+        if (h >= 10 && h <= 5000) Config::get().bedHeightMm = (uint16_t)h;
+        Config::save();
+        refreshBedLabels();
+    }
+
+    void bedWCb(lv_event_t *e)
+    {
+        (void)e;
+        openEditor(bedWBuf, sizeof(bedWBuf), bedSizeSaved, false, refreshBedLabels, "Bed width mm");
+    }
+
+    void bedHCb(lv_event_t *e)
+    {
+        (void)e;
+        openEditor(bedHBuf, sizeof(bedHBuf), bedSizeSaved, false, refreshBedLabels, "Bed height mm");
+    }
+
+    void bedCentreCb(lv_event_t *e)
+    {
+        Config::get().bedCentreOrigin = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+        Config::save();
+    }
+
+    void calibrateCb(lv_event_t *e)
+    {
+        (void)e;
+        UiNav::goBedMesh();
+    }
+
+    void addBedMeshControls(lv_obj_t *card)
+    {
+        makeSectionHeader(card, "BED MESH");
+
+        lv_obj_t *gridRow = uiMakeRow(card, "Grid density");
+        lv_obj_t *chipRow = lv_obj_create(gridRow);
+        lv_obj_set_size(chipRow, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_opa(chipRow, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(chipRow, 0, 0);
+        lv_obj_set_style_pad_all(chipRow, 0, 0);
+        lv_obj_set_style_pad_column(chipRow, px(4), 0);
+        lv_obj_clear_flag(chipRow, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_flex_flow(chipRow, LV_FLEX_FLOW_ROW);
+        for (int i = 0; i <= MESH_POINTS_MAX - MESH_POINTS_MIN; i++)
+        {
+            lv_obj_t *chip = lv_obj_create(chipRow);
+            lv_obj_set_size(chip, px(38), px(26));
+            lv_obj_set_style_radius(chip, px(13), 0);
+            lv_obj_set_style_border_width(chip, 0, 0);
+            lv_obj_set_style_pad_all(chip, 0, 0);
+            lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_ext_click_area(chip, px(4));
+            lv_obj_add_event_cb(chip, meshChipCb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+            lv_obj_t *lbl = lv_label_create(chip);
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%dx%d", MESH_POINTS_MIN + i, MESH_POINTS_MIN + i);
+            lv_label_set_text(lbl, buf);
+            lv_obj_set_style_text_font(lbl, &UI_FONT_12, 0);
+            lv_obj_center(lbl);
+            meshChips[i] = chip;
+            meshChipLbls[i] = lbl;
+        }
+        restyleMeshChips();
+
+        lv_obj_t *wField = uiMakeTextField(card, "Bed width (mm)", &bedWLbl);
+        lv_obj_add_event_cb(wField, bedWCb, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *hField = uiMakeTextField(card, "Bed height (mm)", &bedHLbl);
+        lv_obj_add_event_cb(hField, bedHCb, LV_EVENT_CLICKED, NULL);
+        refreshBedLabels();
+
+        lv_obj_t *centreRow = uiMakeRow(card, "X0 Y0 at bed centre");
+        lv_obj_t *sw = uiMakeSwitch(centreRow, Config::get().bedCentreOrigin);
+        lv_obj_add_event_cb(sw, bedCentreCb, LV_EVENT_VALUE_CHANGED, NULL);
+
+        lv_obj_t *hint = lv_label_create(card);
+        lv_label_set_text(hint, "Match terraForge's machine profile. Saved to SD as bedmesh.json.");
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(hint, lv_pct(100));
+        lv_obj_set_style_pad_left(hint, 2, 0);
+        lv_obj_set_style_text_font(hint, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_color(hint, Palette::textFaint(), 0);
+
+        makeSecondaryButton(card, LUCIDE_PENCIL_RULER " Calibrate bed", calibrateCb);
+    }
+
     lv_obj_t *makeMachineCard()
     {
         lv_obj_t *card = makeCardShell("MACHINE");
@@ -740,6 +866,9 @@ else if (WiFi.status() != WL_CONNECTED)
         lv_obj_add_event_cb(fncField, fncHostCb, LV_EVENT_CLICKED, NULL);
 
         addPenControls(card);
+
+        // After the pen: probing needs pen commands that move Z.
+        addBedMeshControls(card);
 
         addTerraPixelControls(card);
         refreshHostLabels();

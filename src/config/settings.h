@@ -51,11 +51,23 @@ struct AppSettings
     // a machine with no end stops: the plot then draws in work coordinates
     // from wherever the user has set zero.
     bool spiroHome;
+    // Bed mesh calibration (Settings > Machine > Bed mesh, display/
+    // ui_bedmesh.h). Points per side of the probing grid -- the grid
+    // density -- and the bed it spans, in the work coordinates jobs use.
+    // Defaults match terraForge's terraPen profile (594 x 420, origin
+    // bottom-left), so the mesh lines up with its jobs out of the box.
+    uint8_t meshPoints;      // MESH_POINTS_MIN..MESH_POINTS_MAX per side
+    uint16_t bedWidthMm;
+    uint16_t bedHeightMm;
+    bool bedCentreOrigin;    // X0 Y0 in the middle of the bed, not a corner
     char penUpCmd[48];
     char penDownCmd[48];
     char wifiSsid[33];
     char wifiPass[64];
 };
+
+static const uint8_t MESH_POINTS_MIN = 2;
+static const uint8_t MESH_POINTS_MAX = 5;
 
 namespace Config
 {
