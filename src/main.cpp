@@ -311,7 +311,7 @@ void setup()
     Serial.printf("terraDial boot -- firmware %s on %s\n", Version::label(), BOARD_NAME);
 
     Config::begin();
-    Palette::setLight(Config::get().lightTheme); // before any screen is built
+    Palette::setTheme((Palette::Theme)Config::get().theme); // before any screen is built
 
     initPowerRails();
     initTouchAndDisplay();

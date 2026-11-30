@@ -8,6 +8,7 @@
 #include "../net/terrapixel_client.h"
 #include "radial_ring.h"
 #include "ui_nav.h"
+#include "ui_spiro.h" // uiSpiroPlotActive(): a theme change waits for a plot
 #include "palette.h"
 #include "ui_widgets.h"
 #include "lgfx_config.h" // backlightSet()
@@ -953,18 +954,22 @@ else if (WiFi.status() != WL_CONNECTED)
         restyleSleepChips();
     }
 
-    // Theme: two chips. The UI takes its colours from Palette as each
-    // screen is built, so the new scheme is applied by rebooting -- saved
-    // first, then a short delay so the chip can show its new state.
-    lv_obj_t *themeChips[2] = {nullptr};
-    lv_obj_t *themeChipLbls[2] = {nullptr};
-    const char *THEME_LABELS[2] = {"Dark", "Light"};
+    // Theme: three chips, in Palette::Theme order -- terraForge's dark and
+    // light, and terraPen's black, lime and coral. The UI takes its colours
+    // from Palette as each screen is built, so the new scheme is applied by
+    // rebooting -- saved first, then a short delay so the chip can show its
+    // new state.
+    const int THEME_COUNT = 3;
+    lv_obj_t *themeChips[THEME_COUNT] = {nullptr};
+    lv_obj_t *themeChipLbls[THEME_COUNT] = {nullptr};
+    const char *THEME_LABELS[THEME_COUNT] = {"Dark", "Light", "terraPen"};
+    const lv_coord_t THEME_CHIP_W[THEME_COUNT] = {46, 46, 64};
 
     void restyleThemeChips()
     {
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < THEME_COUNT; i++)
         {
-            bool sel = (i == 1) == Config::get().lightTheme;
+            bool sel = Config::get().theme == i;
             lv_obj_set_style_bg_color(themeChips[i], sel ? Palette::accent() : Palette::bgPanel(), 0);
             lv_obj_set_style_text_color(themeChipLbls[i], sel ? Palette::accentFg() : Palette::textMuted(), 0);
         }
@@ -972,11 +977,15 @@ else if (WiFi.status() != WL_CONNECTED)
 
     void themeChipCb(lv_event_t *e)
     {
-        bool light = (int)(intptr_t)lv_event_get_user_data(e) == 1;
-        if (light == Config::get().lightTheme) return;
-        Config::get().lightTheme = light;
+        int theme = (int)(intptr_t)lv_event_get_user_data(e);
+        if (theme == Config::get().theme) return;
+        Config::get().theme = (uint8_t)theme;
         Config::save();
         restyleThemeChips();
+        // A plot running from SD carries on without the panel; a spirograph
+        // plot is streamed BY the panel and would stop, so that waits for
+        // the next restart.
+        if (uiSpiroPlotActive()) return;
         lv_timer_t *t = lv_timer_create([](lv_timer_t *) { ESP.restart(); }, 400, nullptr);
         lv_timer_set_repeat_count(t, 1);
     }
@@ -1045,10 +1054,10 @@ else if (WiFi.status() != WL_CONNECTED)
         lv_obj_set_style_pad_column(themeChipRow, px(4), 0);
         lv_obj_clear_flag(themeChipRow, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_flex_flow(themeChipRow, LV_FLEX_FLOW_ROW);
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < THEME_COUNT; i++)
         {
             lv_obj_t *chip = lv_obj_create(themeChipRow);
-            lv_obj_set_size(chip, px(46), px(26));
+            lv_obj_set_size(chip, px(THEME_CHIP_W[i]), px(26));
             lv_obj_set_style_radius(chip, px(13), 0);
             lv_obj_set_style_border_width(chip, 0, 0);
             lv_obj_set_style_pad_all(chip, 0, 0);
@@ -1446,7 +1455,7 @@ else if (WiFi.status() != WL_CONNECTED)
         lv_obj_set_style_bg_color(chip, lv_color_mix(Palette::accent(), Palette::bgSecondary(), mix), 0);
         lv_obj_t *icon = lv_obj_get_child(chip, 0);
         if (!icon) return;
-        lv_obj_set_style_text_color(icon, lv_color_mix(Palette::accentFg(), Palette::textMuted(), mix), 0);
+        lv_obj_set_style_text_color(icon, lv_color_mix(Palette::accentFg(), Palette::icon(), mix), 0);
 
         // A font change forces a label relayout, unlike the colour write
         // above -- skip it unless the size bucket actually flipped, since
@@ -1556,7 +1565,7 @@ lv_obj_t *uiSettingsCreate()
     lv_obj_t *backLbl = lv_label_create(back);
     lv_label_set_text(backLbl, LUCIDE_CHEVRON_LEFT);
     lv_obj_set_style_text_font(backLbl, &UI_ICONS_16, 0);
-    lv_obj_set_style_text_color(backLbl, Palette::textMuted(), 0);
+    lv_obj_set_style_text_color(backLbl, Palette::icon(), 0);
     lv_obj_center(backLbl);
 
     return screenRoot;

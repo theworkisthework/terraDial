@@ -44,9 +44,10 @@ struct AppSettings
     // The spirograph's entry at the top of the Jobs list. Off moves it to
     // Settings > About instead, for anyone who'd rather Jobs held only jobs.
     bool spiroInJobs;
-    // Light colour scheme (terraForge's light theme) instead of dark. Read
-    // once at boot, so flipping it in Settings reboots the panel.
-    bool lightTheme;
+    // Colour theme: 0 Dark, 1 Light (terraForge's two), 2 terraPen -- see
+    // Palette::Theme in palette.h. Read once at boot, so changing it in
+    // Settings reboots the panel.
+    uint8_t theme;
     // Whether a spirograph plot homes ($H) before and after drawing. Off for
     // a machine with no end stops: the plot then draws in work coordinates
     // from wherever the user has set zero.
