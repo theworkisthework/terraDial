@@ -23,6 +23,9 @@ namespace UiNav
     // Opens the spirograph (ui_spiro.h) from Settings > About.
     void goSpiro();
 
+    // Opens bed mesh calibration (ui_bedmesh.h) from Settings > Machine.
+    void goBedMesh();
+
     // Opens Asteroids (ui_asteroids.h) from Settings > About.
     void goAsteroids();
 

@@ -21,6 +21,12 @@ struct FluidNCStatus
 
     bool havePos = false;
     float wposX = 0, wposY = 0, wposZ = 0;
+    // Machine position, and the work offset (WCO) last reported -- FluidNC
+    // only sends WCO every so often, so it's latched. Bed mesh probing
+    // measures heights in machine Z, which no work offset can skew.
+    float mposX = 0, mposY = 0, mposZ = 0;
+    bool haveWco = false;
+    float wcoX = 0, wcoY = 0, wcoZ = 0;
 
     // -1 when FluidNC isn't reporting an SD job percentage (e.g. not
     // running from SD, or this firmware build doesn't emit the field --
@@ -159,6 +165,18 @@ public:
     // rather than returning a reference because networkTask may rewrite the
     // underlying array the moment the mutex is released.
     bool fileListEntry(int i, FluidNCFileEntry &out) const;
+    // True while a requested listing is being held back because the machine
+    // is busy (see listingUnsafe()). The request stays pending and runs once
+    // the job ends.
+    bool fileListHeld() const { return fileListRequested_ && listingUnsafe(); }
+
+    // Writes a small text file to the SD card root (POST /upload, the same
+    // multipart form terraForge sends). UI-thread safe: the request is
+    // handed to networkTask; follow it with uploadState(). Starting another
+    // supersedes one not yet sent. False if one is already being sent.
+    enum class UploadState : uint8_t { None, Pending, Ok, Failed };
+    bool requestSdUpload(const char *name, const String &content);
+    UploadState uploadState() const { return uploadState_; }
 
     // Internal: bridges the C-style WebSocketsClient event callback back
     // into this instance. Public only because the trampoline needs it;
@@ -194,6 +212,28 @@ private:
     uint32_t wsBeganAt_ = 0;
     volatile bool fileListRequested_ = false; // set by the UI task, fetched by networkTask
     char fileListDir_[SD_DIR_MAX] = "";       // the folder to fetch; guarded by fileMutex_
+
+    // Listing the SD card over HTTP mid-job makes FluidNC 4.0.x drop every
+    // connection, and the job with it (terraForge #170). So no listing
+    // while the machine is running, held or at an open door, or in the
+    // moment after connecting before the first status report says which.
+    bool listingUnsafe() const;
+    // Last time a status report said Run, Jog, Hold or Door. A plot goes
+    // Idle briefly at every pen move, so one Idle report doesn't mean the
+    // job is over: listing waits for JOB_GAP_MS of nothing busy.
+    uint32_t lastBusyAt_ = 0;
+    bool everBusy_ = false;
+    uint32_t wsConnectedAt_ = 0;
+    static const uint32_t FIRST_STATUS_WAIT_MS = 2000;
+    bool listHoldLogged_ = false;
+
+    // A pending SD upload; name and body guarded by fileMutex_.
+    volatile UploadState uploadState_ = UploadState::None;
+    volatile bool uploadSending_ = false;
+    char uploadName_[64] = "";
+    String uploadBody_;
+    void serviceUpload();
+    bool postSdFile(const char *name, const String &content);
 
     // Room for a status report carrying a full-length job path in its SD:
     // field, on top of the position and feed fields.

@@ -44,18 +44,31 @@ struct AppSettings
     // The spirograph's entry at the top of the Jobs list. Off moves it to
     // Settings > About instead, for anyone who'd rather Jobs held only jobs.
     bool spiroInJobs;
-    // Light colour scheme (terraForge's light theme) instead of dark. Read
-    // once at boot, so flipping it in Settings reboots the panel.
-    bool lightTheme;
+    // Colour theme: 0 Dark, 1 Light (terraForge's two), 2 terraPen -- see
+    // Palette::Theme in palette.h. Read once at boot, so changing it in
+    // Settings reboots the panel.
+    uint8_t theme;
     // Whether a spirograph plot homes ($H) before and after drawing. Off for
     // a machine with no end stops: the plot then draws in work coordinates
     // from wherever the user has set zero.
     bool spiroHome;
+    // Bed mesh calibration (Settings > Machine > Bed mesh, display/
+    // ui_bedmesh.h). Points per side of the probing grid -- the grid
+    // density -- and the bed it spans, in the work coordinates jobs use.
+    // Defaults match terraForge's terraPen profile (594 x 420, origin
+    // bottom-left), so the mesh lines up with its jobs out of the box.
+    uint8_t meshPoints;      // MESH_POINTS_MIN..MESH_POINTS_MAX per side
+    uint16_t bedWidthMm;
+    uint16_t bedHeightMm;
+    bool bedCentreOrigin;    // X0 Y0 in the middle of the bed, not a corner
     char penUpCmd[48];
     char penDownCmd[48];
     char wifiSsid[33];
     char wifiPass[64];
 };
+
+static const uint8_t MESH_POINTS_MIN = 2;
+static const uint8_t MESH_POINTS_MAX = 5;
 
 namespace Config
 {

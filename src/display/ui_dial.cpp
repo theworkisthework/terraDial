@@ -154,8 +154,8 @@ namespace
                                         : lv_color_mix(Palette::accent(), Palette::bgSecondary(), mix),
                                   0);
 
-        lv_color_t iconColor = alert ? Palette::accentFg()
-                                     : lv_color_mix(Palette::accentFg(), Palette::textMuted(), mix);
+        lv_color_t iconColor = alert ? Palette::alertFg()
+                                     : lv_color_mix(Palette::accentFg(), Palette::icon(), mix);
 
         UiRingIconSize want = uiRingIconSize(nearness, iconSize[i]);
 
@@ -311,8 +311,8 @@ namespace
         {
             case MachineMode::Run:    return Palette::ok();
             case MachineMode::Hold:   return Palette::warn();
-            case MachineMode::Alarm:  return Palette::accent();          // the terraForge red
-            case MachineMode::Homing: return Palette::accentSecondary(); // file-browser blue
+            case MachineMode::Alarm:  return Palette::alarmState(); // the terraForge red; terraPen coral
+            case MachineMode::Homing: return Palette::info();       // file-browser blue; terraPen teal
             case MachineMode::Done:   return Palette::ok();
             case MachineMode::Boot:   return Palette::textFaint();
             case MachineMode::Idle:

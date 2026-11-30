@@ -14,6 +14,7 @@
 #include "display/ui_settings.h"
 #include "display/ui_job_progress.h"
 #include "display/ui_park.h"
+#include "display/ui_bedmesh.h"
 #include "display/screen_sleep.h"
 #include "display/ui_brand.h"
 #include "display/demo_badge.h"
@@ -310,7 +311,7 @@ void setup()
     Serial.printf("terraDial boot -- firmware %s on %s\n", Version::label(), BOARD_NAME);
 
     Config::begin();
-    Palette::setLight(Config::get().lightTheme); // before any screen is built
+    Palette::setTheme((Palette::Theme)Config::get().theme); // before any screen is built
 
     initPowerRails();
     initTouchAndDisplay();
@@ -416,6 +417,7 @@ void loop()
     // takes the length of a homing cycle, and the whole point is that you
     // can walk away to another screen while it runs.
     uiParkUpdate();
+    uiBedMeshUpdate(); // same reason: probing outlives a look at another screen
 
     panelRing.setMode(fluidNC.status().mode);
     // FluidNC calls a jog and a plot the same thing (Run); this is the half
