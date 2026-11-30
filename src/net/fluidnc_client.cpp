@@ -4,6 +4,7 @@
 #include <WebSocketsClient.h>
 #include <HTTPClient.h>
 #include <string.h>
+#include <math.h>
 #include "../config/settings.h"
 #include "host_spec.h"
 #include "demo_mode.h"
@@ -385,7 +386,23 @@ void FluidNCClient::demoUpdate()
     }
     sim_.tick(simSink, this);
 
-    if (fileListRequested_)
+    // Nothing reaches the machine in demo: an upload just succeeds.
+    if (uploadState_ == UploadState::Pending) uploadState_ = UploadState::Ok;
+
+    // A fetch is answered from the simulated card -- held mid-job like the
+    // real thing.
+    if (fetchState_ == UploadState::Pending && !listingUnsafe() && fileMutex_ &&
+        xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) == pdTRUE)
+    {
+        String body;
+        bool ok = sim_.httpGet(fetchPath_, body);
+        fetchBody_ = ok ? body : String();
+        fetchState_ = ok ? UploadState::Ok : UploadState::Failed;
+        xSemaphoreGive(fileMutex_);
+    }
+
+    // Held mid-job like the real thing, so demo shows what you'd see.
+    if (fileListRequested_ && !listingUnsafe())
     {
         fileListRequested_ = false;
         char dir[SD_DIR_MAX] = "";
@@ -469,11 +486,199 @@ void FluidNCClient::update()
     servicePendingHome(); // may enqueue, so before the drain
     drainCommandQueue();
     wsClient.loop();
+    serviceUpload();
+    serviceFetch();
     if (fileListRequested_)
     {
-        fileListRequested_ = false;
-        fetchFileList();
+        if (listingUnsafe())
+        {
+            // Stays requested: it runs once the job is over.
+            if (!listHoldLogged_) Serial.println("[fluidnc] SD listing held until the machine is idle");
+            listHoldLogged_ = true;
+        }
+        else
+        {
+            listHoldLogged_ = false;
+            fileListRequested_ = false;
+            fetchFileList();
+        }
     }
+}
+
+bool FluidNCClient::listingUnsafe() const
+{
+    MachineMode m = status_.mode;
+    if (m == MachineMode::Run || m == MachineMode::Hold || status_.jobActive) return true;
+    uint32_t now = millis();
+    if (everBusy_ && now - lastBusyAt_ < JOB_GAP_MS) return true;
+    // Just connected: the first status report is on its way (the connect
+    // asks for one), and the machine may already be plotting.
+    if (!demoActive_ && status_.connected && m == MachineMode::Boot && now - wsConnectedAt_ < FIRST_STATUS_WAIT_MS)
+        return true;
+    return false;
+}
+
+bool FluidNCClient::requestSdUpload(const char *name, const String &content)
+{
+    if (uploadSending_ || !fileMutex_) return false;
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+    strncpy(uploadName_, name, sizeof(uploadName_) - 1);
+    uploadName_[sizeof(uploadName_) - 1] = '\0';
+    uploadBody_ = content;
+    uploadState_ = UploadState::Pending;
+    xSemaphoreGive(fileMutex_);
+    return true;
+}
+
+// networkTask only. Held while the machine is busy, like a listing: an
+// HTTP request mid-job can take FluidNC 4.0.x's connections (and the job)
+// down, and 4.1 refuses HTTP mid-motion anyway.
+void FluidNCClient::serviceUpload()
+{
+    if (uploadState_ != UploadState::Pending || listingUnsafe()) return;
+    char name[sizeof(uploadName_)];
+    String body;
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) != pdTRUE) return;
+    strcpy(name, uploadName_);
+    body = uploadBody_;
+    uploadSending_ = true;
+    xSemaphoreGive(fileMutex_);
+
+    bool ok = postSdFile(name, body);
+    uploadSending_ = false;
+    uploadState_ = ok ? UploadState::Ok : UploadState::Failed;
+}
+
+// The form terraForge's uploadFile() sends, which FluidNC 3.x and 4.x both
+// take: a "path" field naming the folder, then the file part, whose
+// filename is where FluidNC writes it.
+bool FluidNCClient::postSdFile(const char *name, const String &content)
+{
+    String boundary = "----terraDial" + String(millis());
+    String body;
+    body.reserve(content.length() + 300);
+    body += "--" + boundary + "\r\n";
+    body += "Content-Disposition: form-data; name=\"path\"\r\n\r\n/\r\n";
+    body += "--" + boundary + "\r\n";
+    body += "Content-Disposition: form-data; name=\"file\"; filename=\"";
+    body += name;
+    body += "\"\r\nContent-Type: application/json\r\n\r\n";
+    body += content;
+    body += "\r\n--" + boundary + "--\r\n";
+
+    String url = "http://" + resolvedIp_.toString() + ":" + String(httpPort_) + "/upload";
+    HTTPClient http;
+    http.setTimeout(10000);
+    http.setConnectTimeout(3000);
+    int code = -1;
+    if (http.begin(url))
+    {
+        http.addHeader("Content-Type", "multipart/form-data; boundary=" + boundary);
+        code = http.POST(body);
+        http.end();
+    }
+    Serial.printf("[fluidnc] upload /%s (%u bytes): HTTP %d\n", name, (unsigned)content.length(), code);
+    return code >= 200 && code < 300;
+}
+
+bool FluidNCClient::requestHttpText(const char *path)
+{
+    if (fetchSending_ || !fileMutex_ || strlen(path) >= sizeof(fetchPath_)) return false;
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+    strcpy(fetchPath_, path);
+    fetchBody_ = String();
+    fetchState_ = UploadState::Pending;
+    xSemaphoreGive(fileMutex_);
+    return true;
+}
+
+bool FluidNCClient::takeFetchedText(String &out)
+{
+    if (fetchState_ != UploadState::Ok || !fileMutex_) return false;
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+    out = fetchBody_;
+    fetchBody_ = String();
+    fetchState_ = UploadState::None;
+    xSemaphoreGive(fileMutex_);
+    return true;
+}
+
+// networkTask only. Held while the machine is busy, for the same reason as
+// an upload.
+void FluidNCClient::serviceFetch()
+{
+    if (fetchState_ != UploadState::Pending || listingUnsafe()) return;
+    char path[sizeof(fetchPath_)];
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) != pdTRUE) return;
+    strcpy(path, fetchPath_);
+    fetchSending_ = true;
+    xSemaphoreGive(fileMutex_);
+
+    String body;
+    bool ok = httpGetText(path, body);
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) == pdTRUE)
+    {
+        fetchBody_ = ok ? body : String();
+        // Superseded while it was out: leave the newer request pending.
+        if (strcmp(path, fetchPath_) == 0) fetchState_ = ok ? UploadState::Ok : UploadState::Failed;
+        xSemaphoreGive(fileMutex_);
+    }
+    fetchSending_ = false;
+}
+
+bool FluidNCClient::httpGetText(const char *path, String &out)
+{
+    String url = "http://" + resolvedIp_.toString() + ":" + String(httpPort_) + path;
+    HTTPClient http;
+    http.setTimeout(10000);
+    http.setConnectTimeout(3000);
+    int code = -1;
+    int size = -1;
+    if (http.begin(url))
+    {
+        code = http.GET();
+        size = http.getSize(); // -1 when chunked: the length check below still applies
+        if (code == HTTP_CODE_OK && size <= (int)FETCH_MAX) out = http.getString();
+        http.end();
+    }
+    Serial.printf("[fluidnc] GET %s: HTTP %d, %u bytes\n", path, code, (unsigned)out.length());
+    return code == HTTP_CODE_OK && out.length() > 0 && out.length() <= FETCH_MAX;
+}
+
+bool FluidNCClient::tpTag(uint32_t seq, char *out, size_t outSize) const
+{
+    if (!outSize) return false;
+    out[0] = '\0';
+    uint32_t newest = tpTagSeq_;
+    if (seq == 0 || seq > newest || newest - seq >= (uint32_t)TP_TAG_SLOTS) return false;
+    strncpy(out, tpTags_[(seq - 1) % TP_TAG_SLOTS], outSize - 1);
+    out[outSize - 1] = '\0';
+    // Re-checked: if the writer lapped this slot while it was being read,
+    // what was copied may be half of a newer tag.
+    return tpTagSeq_ - seq < (uint32_t)TP_TAG_SLOTS;
+}
+
+// A TPSTAGE/TPPEN tag anywhere in the line -- FluidNC may wrap a comment
+// message as "[MSG:...]" or "[MSG:INFO: ...]", so the prefix isn't relied
+// on. Stored from the tag to the closing bracket.
+bool FluidNCClient::noteTpTag(const char *line)
+{
+    const char *tag = strstr(line, "TPSTAGE:");
+    if (!tag) tag = strstr(line, "TPPEN:");
+    if (!tag) return false;
+    uint32_t seq = tpTagSeq_ + 1;
+    char *slot = tpTags_[(seq - 1) % TP_TAG_SLOTS];
+    size_t i = 0;
+    while (tag[i] && tag[i] != ']' && i < TP_TAG_LEN - 1)
+    {
+        slot[i] = tag[i];
+        i++;
+    }
+    slot[i] = '\0';
+    __sync_synchronize(); // the slot lands before the count that publishes it
+    tpTagSeq_ = seq;
+    Serial.printf("[fluidnc] tag %lu: %s\n", (unsigned long)seq, slot);
+    return true;
 }
 
 // Blocks the network task for the length of one HTTP request, which is
@@ -537,6 +742,7 @@ void FluidNCClient::onWsEvent(uint8_t type, uint8_t *payload, size_t length)
         case WStype_CONNECTED:
             Serial.println("[fluidnc] websocket connected");
             status_.connected = true;
+            wsConnectedAt_ = millis();
             lineLen_ = 0; // never glue a fresh connection onto a half-received line
             newChannel();
             // Re-issued on every (re)connect -- auto-reporting is per-channel
@@ -647,13 +853,24 @@ void FluidNCClient::applyState(const char *state)
     else if (!strncmp(state, "Alarm", 5)) next = MachineMode::Alarm;
     else if (!strncmp(state, "Home",  4)) next = MachineMode::Homing;
     else if (!strncmp(state, "Sleep", 5)) next = MachineMode::Idle;
-    bool idle = !strncmp(state, "Idle", 4);
+    // after_homing done moving but still reported as Run: see macroSettled_.
+    bool settledMacro = macroSettled_ && !strncmp(state, "Run", 3);
+    bool idle = !strncmp(state, "Idle", 4) || settledMacro;
     if (!idle) jobIdling_ = false;
-    if (idle && status_.jobActive && status_.mode == MachineMode::Run)
+    if (!settledMacro && (!strncmp(state, "Run", 3) || !strncmp(state, "Jog", 3) || !strncmp(state, "Hold", 4) ||
+                          !strncmp(state, "Door", 4)))
+    {
+        lastBusyAt_ = millis();
+        everBusy_ = true;
+    }
+    if (idle && status_.jobActive && (status_.mode == MachineMode::Run || status_.mode == MachineMode::Homing))
     {
         // Mid-job pen lift or drop, most likely: stay Run (and the job up)
         // until it's been idle long enough to really be over. Otherwise
         // every screen and the ring follow the machine flicking Run/Idle.
+        // The same after a $H inside a job (the commissioning plot homes
+        // between stages): the moment between the home finishing and the
+        // next line running can report Idle.
         uint32_t now = millis();
         if (!jobIdling_)
         {
@@ -664,7 +881,11 @@ void FluidNCClient::applyState(const char *state)
         jobIdling_ = false;
     }
 
-    if (idle)
+    if (settledMacro && !status_.jobActive)
+    {
+        next = MachineMode::Idle; // the end of a home, not of a job: no Done
+    }
+    else if (idle)
     {
         bool wasJob = (status_.mode == MachineMode::Run) && (millis() - runStartedAt_ > MIN_JOB_MS);
         if (wasJob) { next = MachineMode::Done; doneAt_ = millis(); }
@@ -672,8 +893,17 @@ void FluidNCClient::applyState(const char *state)
         else next = MachineMode::Idle;
     }
 
-    if (next == MachineMode::Run && status_.mode != MachineMode::Run) runStartedAt_ = millis();
-    if (next != MachineMode::Run && next != MachineMode::Hold) status_.jobActive = false;
+    // A job home ($H in the file) leaves the job running: the SD: field is
+    // back as soon as the next line is.
+    // Outside a job, a home's run-out is a fresh start: carrying the clock
+    // over made the end of every home look like the end of a long job (Done).
+    if (next == MachineMode::Run && status_.mode != MachineMode::Run &&
+        !(status_.mode == MachineMode::Homing && status_.jobActive))
+        runStartedAt_ = millis();
+    // Resumed, by us or from elsewhere (terraForge, the web UI): whatever
+    // hold the dial asked for is over, so the next Hold isn't ours.
+    if (next == MachineMode::Run && status_.mode == MachineMode::Hold) holdRequested_ = false;
+    if (next != MachineMode::Run && next != MachineMode::Hold && next != MachineMode::Homing) status_.jobActive = false;
     // Every mode change, with the word FluidNC actually sent: the screens
     // follow these, so this is the record to read when one jumps about.
     if (next != status_.mode)
@@ -731,7 +961,7 @@ void FluidNCClient::handleLine(char *line)
     {
         bool ok = !strncmp(line, "ok", 2);
         if (ok || !strncmp(line, "error:", 6)) noteAck(ok);
-        if (!ok)
+        if (!ok && !noteTpTag(line))
         {
             Serial.printf("[fluidnc] %s\n", line);
             noteMessage(line);
@@ -746,14 +976,17 @@ void FluidNCClient::handleLine(char *line)
     applyState(line + 1);
     *end = saved;
 
-    static float wcoX = 0, wcoY = 0, wcoZ = 0;
+    float &wcoX = status_.wcoX, &wcoY = status_.wcoY, &wcoZ = status_.wcoZ;
     char *wco = strstr(end, "WCO:");
-    if (wco) sscanf(wco + 4, "%f,%f,%f", &wcoX, &wcoY, &wcoZ);
+    if (wco && sscanf(wco + 4, "%f,%f,%f", &wcoX, &wcoY, &wcoZ) == 3) status_.haveWco = true;
 
     char *wpos = strstr(end, "WPos:");
     if (wpos)
     {
         sscanf(wpos + 5, "%f,%f,%f", &status_.wposX, &status_.wposY, &status_.wposZ);
+        status_.mposX = status_.wposX + wcoX;
+        status_.mposY = status_.wposY + wcoY;
+        status_.mposZ = status_.wposZ + wcoZ;
         status_.havePos = true;
     }
     else
@@ -763,6 +996,9 @@ void FluidNCClient::handleLine(char *line)
         {
             float mx, my, mz;
             sscanf(mpos + 5, "%f,%f,%f", &mx, &my, &mz);
+            status_.mposX = mx;
+            status_.mposY = my;
+            status_.mposZ = mz;
             status_.wposX = mx - wcoX;
             status_.wposY = my - wcoY;
             status_.wposZ = mz - wcoZ;
@@ -785,8 +1021,6 @@ void FluidNCClient::handleLine(char *line)
         // the pendant showing an empty ring at 0%, which is the whole point
         // of having a pendant missed. Gated on Run/Hold so a trailing SD:
         // in a post-job status report can't keep the flag raised.
-        if (status_.mode == MachineMode::Run || status_.mode == MachineMode::Hold)
-            status_.jobActive = true;
         char *comma = strchr(sd + 3, ',');
         if (comma)
         {
@@ -796,11 +1030,50 @@ void FluidNCClient::handleLine(char *line)
                 status_.jobFilename[i++] = *comma++;
             status_.jobFilename[i] = '\0';
         }
+        // The after_homing macro reports as SD:...,after_homing, but it's
+        // part of a home, not a print job (see macroSettled_).
+        bool macro = !strcmp(status_.jobFilename, "after_homing");
+        if ((status_.mode == MachineMode::Run || status_.mode == MachineMode::Hold) && !status_.jobActive && !macro)
+        {
+            status_.jobActive = true;
+            Serial.printf("[fluidnc] job seen in status: %s\n", line);
+        }
     }
     else
     {
         status_.jobPercent = -1;
         status_.jobFilename[0] = '\0';
+    }
+    watchAfterHoming();
+}
+
+// After every status report: has the after_homing macro stopped moving?
+// Takes effect from the next report (applyState runs before this).
+void FluidNCClient::watchAfterHoming()
+{
+    bool inMacro = status_.jobPercent >= 0 && !strcmp(status_.jobFilename, "after_homing");
+    uint32_t now = millis();
+    if (!inMacro || !status_.havePos)
+    {
+        if (macroSettled_) Serial.println("[fluidnc] after_homing over");
+        macroSettled_ = false;
+        macroStillSince_ = now;
+        return;
+    }
+    float pos[3] = {status_.mposX, status_.mposY, status_.mposZ};
+    bool moved = false;
+    for (int a = 0; a < 3; a++)
+        if (fabsf(pos[a] - macroPos_[a]) > 0.005f) moved = true;
+    if (moved)
+    {
+        memcpy(macroPos_, pos, sizeof(macroPos_));
+        macroStillSince_ = now;
+        macroSettled_ = false;
+    }
+    else if (!macroSettled_ && now - macroStillSince_ >= MACRO_SETTLE_MS)
+    {
+        macroSettled_ = true;
+        Serial.println("[fluidnc] after_homing has stopped moving but FluidNC still says Run: counting it as Idle");
     }
 }
 
@@ -808,9 +1081,21 @@ void FluidNCClient::handleLine(char *line)
 // stalled socket can never stall a button press (see the THREADING note in
 // the header).
 void FluidNCClient::requestStatus() { enqueue(true, "?"); }
-void FluidNCClient::feedHold()      { enqueue(true, "!"); }
-void FluidNCClient::resume()        { enqueue(true, "~"); }
-void FluidNCClient::softReset()     { enqueue(true, "\x18"); }
+void FluidNCClient::feedHold()
+{
+    holdRequested_ = true;
+    enqueue(true, "!");
+}
+void FluidNCClient::resume()
+{
+    holdRequested_ = false;
+    enqueue(true, "~");
+}
+void FluidNCClient::softReset()
+{
+    holdRequested_ = false;
+    enqueue(true, "\x18");
+}
 
 // Homing used to be an unconditional "$X then $H" pair enqueued together,
 // which meant both lines hit the websocket in the same drain, microseconds

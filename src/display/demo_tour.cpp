@@ -10,6 +10,7 @@
 #include "ui_files.h"
 #include "ui_settings.h"
 #include "ui_spiro.h"
+#include "ui_commission.h"
 #include "radial_keyboard.h"
 #include "screen_sleep.h"
 
@@ -286,6 +287,10 @@ namespace DemoTour
             startedSinceOn = false;
             lastRealInputAt = now;
         }
+
+        // A commissioning run waits at its pen changes for someone to come,
+        // and the tour starts by stopping whatever's running: leave it be.
+        if (!running && uiCommissionActive()) lastRealInputAt = now;
 
         if (!running)
         {

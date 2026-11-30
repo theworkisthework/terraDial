@@ -8,6 +8,7 @@
 #include "../net/terrapixel_client.h"
 #include "radial_ring.h"
 #include "ui_nav.h"
+#include "ui_spiro.h" // uiSpiroPlotActive(): a theme change waits for a plot
 #include "palette.h"
 #include "ui_widgets.h"
 #include "lgfx_config.h" // backlightSet()
@@ -728,6 +729,228 @@ else if (WiFi.status() != WL_CONNECTED)
         lv_obj_set_style_text_color(hint, Palette::textFaint(), 0);
     }
 
+    // ---- Bed mesh: the grid and bed the calibration covers ----
+    // The bed is in the work coordinates terraForge's jobs use, so these
+    // need to match the machine profile there (bed width/height, origin) or
+    // the mesh won't line up with the drawing.
+    lv_obj_t *meshChips[MESH_POINTS_MAX - MESH_POINTS_MIN + 1] = {nullptr};
+    lv_obj_t *meshChipLbls[MESH_POINTS_MAX - MESH_POINTS_MIN + 1] = {nullptr};
+    lv_obj_t *bedWLbl = nullptr;
+    lv_obj_t *bedHLbl = nullptr;
+    char bedWBuf[8];
+    char bedHBuf[8];
+
+    void restyleMeshChips()
+    {
+        for (int i = 0; i <= MESH_POINTS_MAX - MESH_POINTS_MIN; i++)
+        {
+            bool sel = Config::get().meshPoints == MESH_POINTS_MIN + i;
+            lv_obj_set_style_bg_color(meshChips[i], sel ? Palette::accent() : Palette::bgPanel(), 0);
+            lv_obj_set_style_text_color(meshChipLbls[i], sel ? Palette::accentFg() : Palette::textMuted(), 0);
+        }
+    }
+
+    void meshChipCb(lv_event_t *e)
+    {
+        Config::get().meshPoints = (uint8_t)(MESH_POINTS_MIN + (int)(intptr_t)lv_event_get_user_data(e));
+        Config::save();
+        restyleMeshChips();
+    }
+
+    void refreshBedLabels()
+    {
+        snprintf(bedWBuf, sizeof(bedWBuf), "%u", Config::get().bedWidthMm);
+        snprintf(bedHBuf, sizeof(bedHBuf), "%u", Config::get().bedHeightMm);
+        lv_label_set_text(bedWLbl, bedWBuf);
+        lv_label_set_text(bedHLbl, bedHBuf);
+    }
+
+    // The keyboard writes the text; this turns it back into millimetres,
+    // ignoring anything that isn't a sensible size.
+    void bedSizeSaved()
+    {
+        long w = atol(bedWBuf), h = atol(bedHBuf);
+        if (w >= 10 && w <= 5000) Config::get().bedWidthMm = (uint16_t)w;
+        if (h >= 10 && h <= 5000) Config::get().bedHeightMm = (uint16_t)h;
+        Config::save();
+        refreshBedLabels();
+    }
+
+    void bedWCb(lv_event_t *e)
+    {
+        (void)e;
+        openEditor(bedWBuf, sizeof(bedWBuf), bedSizeSaved, false, refreshBedLabels, "Bed width mm");
+    }
+
+    void bedHCb(lv_event_t *e)
+    {
+        (void)e;
+        openEditor(bedHBuf, sizeof(bedHBuf), bedSizeSaved, false, refreshBedLabels, "Bed height mm");
+    }
+
+    void bedCentreCb(lv_event_t *e)
+    {
+        Config::get().bedCentreOrigin = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+        Config::save();
+    }
+
+    void calibrateCb(lv_event_t *e)
+    {
+        (void)e;
+        UiNav::goBedMesh();
+    }
+
+    void addBedMeshControls(lv_obj_t *card)
+    {
+        makeSectionHeader(card, "BED MESH");
+
+        lv_obj_t *gridRow = uiMakeRow(card, "Grid density");
+        lv_obj_t *chipRow = lv_obj_create(gridRow);
+        lv_obj_set_size(chipRow, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_opa(chipRow, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(chipRow, 0, 0);
+        lv_obj_set_style_pad_all(chipRow, 0, 0);
+        lv_obj_set_style_pad_column(chipRow, px(4), 0);
+        lv_obj_clear_flag(chipRow, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_flex_flow(chipRow, LV_FLEX_FLOW_ROW);
+        for (int i = 0; i <= MESH_POINTS_MAX - MESH_POINTS_MIN; i++)
+        {
+            lv_obj_t *chip = lv_obj_create(chipRow);
+            lv_obj_set_size(chip, px(38), px(26));
+            lv_obj_set_style_radius(chip, px(13), 0);
+            lv_obj_set_style_border_width(chip, 0, 0);
+            lv_obj_set_style_pad_all(chip, 0, 0);
+            lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_ext_click_area(chip, px(4));
+            lv_obj_add_event_cb(chip, meshChipCb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+            lv_obj_t *lbl = lv_label_create(chip);
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%dx%d", MESH_POINTS_MIN + i, MESH_POINTS_MIN + i);
+            lv_label_set_text(lbl, buf);
+            lv_obj_set_style_text_font(lbl, &UI_FONT_12, 0);
+            lv_obj_center(lbl);
+            meshChips[i] = chip;
+            meshChipLbls[i] = lbl;
+        }
+        restyleMeshChips();
+
+        lv_obj_t *wField = uiMakeTextField(card, "Bed width (mm)", &bedWLbl);
+        lv_obj_add_event_cb(wField, bedWCb, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *hField = uiMakeTextField(card, "Bed height (mm)", &bedHLbl);
+        lv_obj_add_event_cb(hField, bedHCb, LV_EVENT_CLICKED, NULL);
+        refreshBedLabels();
+
+        lv_obj_t *centreRow = uiMakeRow(card, "X0 Y0 at bed centre");
+        lv_obj_t *sw = uiMakeSwitch(centreRow, Config::get().bedCentreOrigin);
+        lv_obj_add_event_cb(sw, bedCentreCb, LV_EVENT_VALUE_CHANGED, NULL);
+
+        lv_obj_t *hint = lv_label_create(card);
+        lv_label_set_text(hint, "Match terraForge's machine profile. Saved to SD as bedmesh.json.");
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(hint, lv_pct(100));
+        lv_obj_set_style_pad_left(hint, 2, 0);
+        lv_obj_set_style_text_font(hint, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_color(hint, Palette::textFaint(), 0);
+
+        makeSecondaryButton(card, LUCIDE_PENCIL_RULER " Calibrate bed", calibrateCb);
+    }
+
+    // ---- Commissioning plot: the run, and how hard it nags ----
+    // A row of minute chips bound to one setting, like the grid density's.
+    struct MinuteChips
+    {
+        uint8_t *target;
+        const uint8_t *options;
+        int count;
+        lv_obj_t *chips[3];
+        lv_obj_t *lbls[3];
+    };
+    const uint8_t STROBE_OPTIONS[3] = {1, 2, 5};
+    const uint8_t REMIND_OPTIONS[3] = {2, 5, 10};
+    MinuteChips strobeChips = {nullptr, STROBE_OPTIONS, 3, {nullptr}, {nullptr}};
+    MinuteChips remindChips = {nullptr, REMIND_OPTIONS, 3, {nullptr}, {nullptr}};
+
+    void restyleMinuteChips(MinuteChips &row)
+    {
+        for (int i = 0; i < row.count; i++)
+        {
+            bool sel = *row.target == row.options[i];
+            lv_obj_set_style_bg_color(row.chips[i], sel ? Palette::accent() : Palette::bgPanel(), 0);
+            lv_obj_set_style_text_color(row.lbls[i], sel ? Palette::accentFg() : Palette::textMuted(), 0);
+        }
+    }
+
+    void minuteChipCb(lv_event_t *e)
+    {
+        MinuteChips *row = (MinuteChips *)lv_event_get_user_data(e);
+        int i = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
+        *row->target = row->options[i];
+        Config::save();
+        restyleMinuteChips(*row);
+    }
+
+    void addMinuteChips(lv_obj_t *card, const char *label, MinuteChips &row)
+    {
+        lv_obj_t *r = uiMakeRow(card, label);
+        lv_obj_t *chipRow = lv_obj_create(r);
+        lv_obj_set_size(chipRow, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_opa(chipRow, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(chipRow, 0, 0);
+        lv_obj_set_style_pad_all(chipRow, 0, 0);
+        lv_obj_set_style_pad_column(chipRow, px(4), 0);
+        lv_obj_clear_flag(chipRow, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_flex_flow(chipRow, LV_FLEX_FLOW_ROW);
+        for (int i = 0; i < row.count; i++)
+        {
+            lv_obj_t *chip = lv_obj_create(chipRow);
+            lv_obj_set_size(chip, px(38), px(26));
+            lv_obj_set_style_radius(chip, px(13), 0);
+            lv_obj_set_style_border_width(chip, 0, 0);
+            lv_obj_set_style_pad_all(chip, 0, 0);
+            lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_ext_click_area(chip, px(4));
+            lv_obj_set_user_data(chip, (void *)(intptr_t)i);
+            lv_obj_add_event_cb(chip, minuteChipCb, LV_EVENT_CLICKED, &row);
+            lv_obj_t *lbl = lv_label_create(chip);
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%um", row.options[i]);
+            lv_label_set_text(lbl, buf);
+            lv_obj_set_style_text_font(lbl, &UI_FONT_12, 0);
+            lv_obj_center(lbl);
+            row.chips[i] = chip;
+            row.lbls[i] = lbl;
+        }
+        restyleMinuteChips(row);
+    }
+
+    void commissionCb(lv_event_t *e)
+    {
+        (void)e;
+        UiNav::goCommission();
+    }
+
+    void addCommissioningControls(lv_obj_t *card)
+    {
+        makeSectionHeader(card, "COMMISSIONING");
+
+        // At a pen change the ring strobes this long, then pulses slowly,
+        // with a short strobe again every reminder interval.
+        strobeChips.target = &Config::get().penStrobeMin;
+        remindChips.target = &Config::get().penRemindMin;
+        addMinuteChips(card, "Strobe for", strobeChips);
+        addMinuteChips(card, "Remind every", remindChips);
+
+        lv_obj_t *hint = lv_label_create(card);
+        lv_label_set_text(hint, "Put commissioning_full.gcode and its plan in /commissioning on the SD card.");
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(hint, lv_pct(100));
+        lv_obj_set_style_pad_left(hint, 2, 0);
+        lv_obj_set_style_text_font(hint, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_color(hint, Palette::textFaint(), 0);
+
+        makeSecondaryButton(card, LUCIDE_PRINTER " Run commissioning plot", commissionCb);
+    }
+
     lv_obj_t *makeMachineCard()
     {
         lv_obj_t *card = makeCardShell("MACHINE");
@@ -740,6 +963,10 @@ else if (WiFi.status() != WL_CONNECTED)
         lv_obj_add_event_cb(fncField, fncHostCb, LV_EVENT_CLICKED, NULL);
 
         addPenControls(card);
+
+        // After the pen: probing needs pen commands that move Z.
+        addBedMeshControls(card);
+        addCommissioningControls(card);
 
         addTerraPixelControls(card);
         refreshHostLabels();
@@ -824,18 +1051,22 @@ else if (WiFi.status() != WL_CONNECTED)
         restyleSleepChips();
     }
 
-    // Theme: two chips. The UI takes its colours from Palette as each
-    // screen is built, so the new scheme is applied by rebooting -- saved
-    // first, then a short delay so the chip can show its new state.
-    lv_obj_t *themeChips[2] = {nullptr};
-    lv_obj_t *themeChipLbls[2] = {nullptr};
-    const char *THEME_LABELS[2] = {"Dark", "Light"};
+    // Theme: three chips, in Palette::Theme order -- terraForge's dark and
+    // light, and terraPen's black, lime and coral. The UI takes its colours
+    // from Palette as each screen is built, so the new scheme is applied by
+    // rebooting -- saved first, then a short delay so the chip can show its
+    // new state.
+    const int THEME_COUNT = 3;
+    lv_obj_t *themeChips[THEME_COUNT] = {nullptr};
+    lv_obj_t *themeChipLbls[THEME_COUNT] = {nullptr};
+    const char *THEME_LABELS[THEME_COUNT] = {"Dark", "Light", "terraPen"};
+    const lv_coord_t THEME_CHIP_W[THEME_COUNT] = {46, 46, 64};
 
     void restyleThemeChips()
     {
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < THEME_COUNT; i++)
         {
-            bool sel = (i == 1) == Config::get().lightTheme;
+            bool sel = Config::get().theme == i;
             lv_obj_set_style_bg_color(themeChips[i], sel ? Palette::accent() : Palette::bgPanel(), 0);
             lv_obj_set_style_text_color(themeChipLbls[i], sel ? Palette::accentFg() : Palette::textMuted(), 0);
         }
@@ -843,11 +1074,15 @@ else if (WiFi.status() != WL_CONNECTED)
 
     void themeChipCb(lv_event_t *e)
     {
-        bool light = (int)(intptr_t)lv_event_get_user_data(e) == 1;
-        if (light == Config::get().lightTheme) return;
-        Config::get().lightTheme = light;
+        int theme = (int)(intptr_t)lv_event_get_user_data(e);
+        if (theme == Config::get().theme) return;
+        Config::get().theme = (uint8_t)theme;
         Config::save();
         restyleThemeChips();
+        // A plot running from SD carries on without the panel; a spirograph
+        // plot is streamed BY the panel and would stop, so that waits for
+        // the next restart.
+        if (uiSpiroPlotActive()) return;
         lv_timer_t *t = lv_timer_create([](lv_timer_t *) { ESP.restart(); }, 400, nullptr);
         lv_timer_set_repeat_count(t, 1);
     }
@@ -916,10 +1151,10 @@ else if (WiFi.status() != WL_CONNECTED)
         lv_obj_set_style_pad_column(themeChipRow, px(4), 0);
         lv_obj_clear_flag(themeChipRow, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_flex_flow(themeChipRow, LV_FLEX_FLOW_ROW);
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < THEME_COUNT; i++)
         {
             lv_obj_t *chip = lv_obj_create(themeChipRow);
-            lv_obj_set_size(chip, px(46), px(26));
+            lv_obj_set_size(chip, px(THEME_CHIP_W[i]), px(26));
             lv_obj_set_style_radius(chip, px(13), 0);
             lv_obj_set_style_border_width(chip, 0, 0);
             lv_obj_set_style_pad_all(chip, 0, 0);
@@ -1317,7 +1552,7 @@ else if (WiFi.status() != WL_CONNECTED)
         lv_obj_set_style_bg_color(chip, lv_color_mix(Palette::accent(), Palette::bgSecondary(), mix), 0);
         lv_obj_t *icon = lv_obj_get_child(chip, 0);
         if (!icon) return;
-        lv_obj_set_style_text_color(icon, lv_color_mix(Palette::accentFg(), Palette::textMuted(), mix), 0);
+        lv_obj_set_style_text_color(icon, lv_color_mix(Palette::accentFg(), Palette::icon(), mix), 0);
 
         // A font change forces a label relayout, unlike the colour write
         // above -- skip it unless the size bucket actually flipped, since
@@ -1427,7 +1662,7 @@ lv_obj_t *uiSettingsCreate()
     lv_obj_t *backLbl = lv_label_create(back);
     lv_label_set_text(backLbl, LUCIDE_CHEVRON_LEFT);
     lv_obj_set_style_text_font(backLbl, &UI_ICONS_16, 0);
-    lv_obj_set_style_text_color(backLbl, Palette::textMuted(), 0);
+    lv_obj_set_style_text_color(backLbl, Palette::icon(), 0);
     lv_obj_center(backLbl);
 
     return screenRoot;

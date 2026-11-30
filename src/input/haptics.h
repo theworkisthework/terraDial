@@ -16,4 +16,7 @@ namespace Haptics
     // One short tick, for a knob detent. Cheap: a single register write
     // that starts the effect loaded at begin().
     void detent();
+
+    // A long, strong buzz: the panel wants someone (a pen change waiting).
+    void alert();
 }

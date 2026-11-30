@@ -925,6 +925,85 @@ def screen_home_knob():
     return "home-dial-knob", p
 
 
+# ------------------------------------------------------- commissioning
+# ui_commission.cpp: one arc per stage round the edge (226px, 9 wide, 4deg
+# gaps, over 296deg clockwise from the lower left -- the bottom is left for
+# the back button and stop pip), labels 91px out, in each pen's
+# colour -- the plan's black lifted towards white so it shows on the dark
+# theme (penColour()).
+COMM_EVENTS = [("H1", "#111111"), ("H2", "#111111"), ("C2", "#d22b2b"),
+               ("H3", "#d22b2b"), ("C3", "#1f5fd6"), ("H4", "#1f5fd6")]
+
+
+def comm_colour(c):
+    return mix("#ffffff", c, 120 / 255.0) if c == "#111111" else c
+
+
+def arc_path(parts, r, a0, a1, col, width, opacity=None):
+    if a1 - a0 < 0.5:
+        return
+    op = ' opacity="%g"' % opacity if opacity is not None else ""
+    x0, y0 = 120 + r * math.cos(math.radians(a0)), 120 + r * math.sin(math.radians(a0))
+    x1, y1 = 120 + r * math.cos(math.radians(a1)), 120 + r * math.sin(math.radians(a1))
+    parts.append('<path d="M%.2f %.2f A%g %g 0 %d 1 %.2f %.2f" stroke="%s" stroke-width="%g" fill="none"%s/>'
+                 % (x0, y0, r, r, 1 if a1 - a0 > 180 else 0, x1, y1, col, width, op))
+
+
+def comm_ring(parts, cur, frac, pulse=False, homed=()):
+    n = len(COMM_EVENTS)
+    seg = 296.0 / n
+    for i, (name, col) in enumerate(COMM_EVENTS):
+        c = comm_colour(col)
+        a0 = 122 + i * seg + 2
+        a1 = a0 + seg - 4
+        arc_path(parts, 108.5, a0, a1, c, 9, 0.3)
+        fill = 1.0 if i < cur else (frac if i == cur else 0.0)
+        if pulse and i == cur:
+            fill = 1.0
+        arc_path(parts, 108.5, a0, a0 + (a1 - a0) * fill, c, 9, 0.6 if pulse and i == cur else None)
+        mid = math.radians(122 + i * seg + seg / 2)
+        label = name + (" ✓" if i in homed else "")
+        text(parts, 120 + 91 * math.cos(mid), 120 + 91 * math.sin(mid), label, 12,
+             TEXT if i <= cur else TEXT_FAINT)
+
+
+def screen_commission():
+    p = []
+    head(p)
+    comm_ring(p, 3, 0.55, homed=(0, 1, 3))
+    text(p, 120, 59, "Stage 4 of 6", 12, TEXT_MUTED)
+    circle(p, 99, 89, 8, "#d22b2b", TEXT_MUTED, 2)
+    text(p, 133, 89, "H3", 32, TEXT, "600")
+    text(p, 120, 120, "Drawing in RED", 14, TEXT)
+    text(p, 120, 140, "Next: pen change → BLUE", 12, TEXT_MUTED)
+    circle(p, 92, 172, 20, BG_SECONDARY)
+    icon(p, 92, 172, "pause", 18, TEXT)
+    circle(p, 148, 172, 20, ALERT)
+    icon(p, 148, 172, "square", 18, ACCENT_FG)
+    back_button(p)
+    estop_pip(p)
+    tail(p)
+    return "commission-stages", p
+
+
+def screen_commission_pen():
+    p = []
+    head(p)
+    comm_ring(p, 4, 1.0, pulse=True, homed=(0, 1, 3))
+    text(p, 120, 54, "C3 • pen change", 12, TEXT_MUTED)
+    circle(p, 120, 84, 17, "#1f5fd6", TEXT_MUTED, 2)
+    text(p, 120, 116, "Load the BLUE pen", 18, TEXT, "600")
+    text(p, 120, 138, "Remove RED, fit BLUE", 12, TEXT_MUTED)
+    text(p, 120, 158, "Waiting 1:42", 12, TEXT_FAINT)
+    rect(p, 60, 165, 120, 30, 15, BG_SECONDARY)
+    icon(p, 98, 180, "play", 14, TEXT)
+    text(p, 130, 180, "Resume", 14, TEXT, "600")
+    back_button(p)
+    estop_pip(p)
+    tail(p)
+    return "commission-pen-change", p
+
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out = os.path.join(root, "docs", "screens")
@@ -937,7 +1016,8 @@ def main():
                screen_job_progress, screen_estop, screen_alarm, screen_keyboard,
                screen_about, screen_brand,
                screen_spiro_lace, screen_spiro_outside, screen_spiro_plot, screen_jobs_spiro,
-               screen_job_mirror, screen_brand_drawing, screen_home_knob):
+               screen_job_mirror, screen_brand_drawing, screen_home_knob,
+               screen_commission, screen_commission_pen):
         name, parts = fn()
         path = os.path.join(out, name + ".svg")
         open(path, "w", encoding="utf-8", newline="\n").write("\n".join(parts))

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+<circle cx="120" cy="120" r="119" fill="#0a0a12"/>
+<circle cx="120" cy="120" r="116" fill="#1a1a2e"/>
+<clipPath id="face"><circle cx="120" cy="120" r="116"/></clipPath>
+<g clip-path="url(#face)">
+<path d="M59.33 209.95 A108.5 108.5 0 0 1 13.37 140.08" stroke="#818181" stroke-width="9" fill="none" opacity="0.3"/>
+<path d="M59.33 209.95 A108.5 108.5 0 0 1 13.37 140.08" stroke="#818181" stroke-width="9" fill="none"/>
+<text x="43.9706" y="170.005" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#e0e0e0" text-anchor="middle" dominant-baseline="central">H1 ✓</text>
+<path d="M12.23 132.60 A108.5 108.5 0 0 1 35.28 52.21" stroke="#818181" stroke-width="9" fill="none" opacity="0.3"/>
+<path d="M12.23 132.60 A108.5 108.5 0 0 1 35.28 52.21" stroke="#818181" stroke-width="9" fill="none"/>
+<text x="32.5252" y="94.917" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#e0e0e0" text-anchor="middle" dominant-baseline="central">H2 ✓</text>
+<path d="M40.22 46.47 A108.5 108.5 0 0 1 116.21 11.57" stroke="#d22b2b" stroke-width="9" fill="none" opacity="0.3"/>
+<path d="M40.22 46.47 A108.5 108.5 0 0 1 116.21 11.57" stroke="#d22b2b" stroke-width="9" fill="none"/>
+<text x="82.0222" y="37.3036" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#e0e0e0" text-anchor="middle" dominant-baseline="central">C2</text>
+<path d="M123.79 11.57 A108.5 108.5 0 0 1 199.78 46.47" stroke="#d22b2b" stroke-width="9" fill="none" opacity="0.3"/>
+<path d="M123.79 11.57 A108.5 108.5 0 0 1 169.15 23.27" stroke="#d22b2b" stroke-width="9" fill="none"/>
+<text x="157.978" y="37.3036" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#e0e0e0" text-anchor="middle" dominant-baseline="central">H3 ✓</text>
+<path d="M204.72 52.21 A108.5 108.5 0 0 1 227.77 132.60" stroke="#1f5fd6" stroke-width="9" fill="none" opacity="0.3"/>
+<text x="207.475" y="94.917" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#818ea5" text-anchor="middle" dominant-baseline="central">C3</text>
+<path d="M226.63 140.08 A108.5 108.5 0 0 1 180.67 209.95" stroke="#1f5fd6" stroke-width="9" fill="none" opacity="0.3"/>
+<text x="196.029" y="170.005" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#818ea5" text-anchor="middle" dominant-baseline="central">H4</text>
+<text x="120" y="59" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9ca3af" text-anchor="middle" dominant-baseline="central">Stage 4 of 6</text>
+<circle cx="99" cy="89" r="8" fill="#d22b2b" stroke="#9ca3af" stroke-width="2"/>
+<text x="133" y="89" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="32" font-weight="600" fill="#e0e0e0" text-anchor="middle" dominant-baseline="central">H3</text>
+<text x="120" y="120" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#e0e0e0" text-anchor="middle" dominant-baseline="central">Drawing in RED</text>
+<text x="120" y="140" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9ca3af" text-anchor="middle" dominant-baseline="central">Next: pen change → BLUE</text>
+<circle cx="92" cy="172" r="20" fill="#0f3460"/>
+<g transform="translate(83 163) scale(0.75)" fill="none" stroke="#e0e0e0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></g>
+<circle cx="148" cy="172" r="20" fill="#d12b3f"/>
+<g transform="translate(139 163) scale(0.75)" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/></g>
+<circle cx="120" cy="214" r="18" fill="#0f3460"/>
+<g transform="translate(112 206) scale(0.666667)" fill="none" stroke="#9ca3af" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></g>
+<circle cx="82" cy="208" r="13" fill="#d12b3f"/>
+<g transform="translate(76 202) scale(0.5)" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 9-6 6"/><path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z"/><path d="m9 9 6 6"/></g>
+</g></svg>

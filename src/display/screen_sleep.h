@@ -30,4 +30,19 @@ namespace ScreenSleep
     // Holds off the idle logo and sleep without counting as input -- for
     // the demo tour, which is busy using the panel with nobody touching it.
     void keepAwake();
+
+    // The only wake that isn't input: something on the panel needs a person
+    // (the commissioning plot's pen-change prompt). Lights the backlight,
+    // puts the idle logo away and resets the idle timer; main.cpp's loop
+    // sees the panel awake and leaves low power (repaint, Wi-Fi out of
+    // power-save). Call keepAwake() for as long as it needs to stay lit.
+    //
+    // The swallow rule still holds: if this woke a dark or branded panel,
+    // the next input is swallowed as if it had done the waking -- whoever
+    // reaches for a panel that lit up on its own may be reaching blind.
+    void wakeForAttention();
+
+    // The reason for the wake has gone (the prompt was answered or closed):
+    // an input no longer needs swallowing.
+    void endAttention();
 }

@@ -56,8 +56,20 @@ namespace Config
         settings.showIdleLogo = prefs.getBool("idleLogo", true);
         settings.invertMenuRotation = prefs.getBool("invMenuRot", false);
         settings.spiroInJobs = prefs.getBool("spiroJobs", true);
-        settings.lightTheme = prefs.getBool("lightTheme", false);
+        // "theme" replaced the light/dark "lightTheme" switch; a panel that
+        // only has the old key keeps the theme it was on.
+        settings.theme = prefs.getUChar("theme", prefs.getBool("lightTheme", false) ? 1 : 0);
+        if (settings.theme > 2) settings.theme = 0;
         settings.spiroHome = prefs.getBool("spiroHome", true);
+        settings.meshPoints = prefs.getUChar("meshPts", 3);
+        if (settings.meshPoints < MESH_POINTS_MIN || settings.meshPoints > MESH_POINTS_MAX) settings.meshPoints = 3;
+        settings.bedWidthMm = prefs.getUShort("bedW", 594);
+        settings.bedHeightMm = prefs.getUShort("bedH", 420);
+        settings.bedCentreOrigin = prefs.getBool("bedCentre", false);
+        settings.penStrobeMin = prefs.getUChar("penStrobe", 2);
+        if (settings.penStrobeMin < 1 || settings.penStrobeMin > 30) settings.penStrobeMin = 2;
+        settings.penRemindMin = prefs.getUChar("penRemind", 5);
+        if (settings.penRemindMin < 1 || settings.penRemindMin > 60) settings.penRemindMin = 5;
         copyToBuf(settings.penUpCmd, sizeof(settings.penUpCmd), prefs.getString("penUpCmd", PEN_UP_CMD));
         copyToBuf(settings.penDownCmd, sizeof(settings.penDownCmd), prefs.getString("penDownCmd", PEN_DOWN_CMD));
         copyToBuf(settings.wifiSsid, sizeof(settings.wifiSsid), prefs.getString("wifiSsid", WIFI_SSID));
@@ -78,8 +90,14 @@ namespace Config
         prefs.putBool("idleLogo", settings.showIdleLogo);
         prefs.putBool("invMenuRot", settings.invertMenuRotation);
         prefs.putBool("spiroJobs", settings.spiroInJobs);
-        prefs.putBool("lightTheme", settings.lightTheme);
+        prefs.putUChar("theme", settings.theme);
         prefs.putBool("spiroHome", settings.spiroHome);
+        prefs.putUChar("meshPts", settings.meshPoints);
+        prefs.putUShort("bedW", settings.bedWidthMm);
+        prefs.putUShort("bedH", settings.bedHeightMm);
+        prefs.putBool("bedCentre", settings.bedCentreOrigin);
+        prefs.putUChar("penStrobe", settings.penStrobeMin);
+        prefs.putUChar("penRemind", settings.penRemindMin);
         prefs.putString("penUpCmd", settings.penUpCmd);
         prefs.putString("penDownCmd", settings.penDownCmd);
         prefs.putString("wifiSsid", settings.wifiSsid);

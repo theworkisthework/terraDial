@@ -8,6 +8,8 @@
 #include "../config/settings.h"
 #include "ui_screen_shell.h"
 #include "ui_spiro.h"
+#include "ui_commission.h"
+#include "ui_bedmesh.h"
 #include <stdio.h>
 
 // Built to the same shape as ui_home.cpp and ui_alarm_clear.cpp (icon ->
@@ -177,8 +179,10 @@ void uiParkTrigger()
     // than sequence it: there is no recovery once $H has started.
     // A spirograph plot isn't a job as far as FluidNC is concerned, and sits
     // Idle between its lift, homing and batches -- so ask it directly.
+    // The commissioning plot homes mid-job, when jobActive can drop for a
+    // moment; and bed mesh is Idle between its moves.
     if (st.jobActive || st.mode == MachineMode::Run || st.mode == MachineMode::Hold ||
-        uiSpiroPlotActive())
+        uiSpiroPlotActive() || uiCommissionActive() || uiBedMeshActive())
     {
         fail("Machine busy");
         return;

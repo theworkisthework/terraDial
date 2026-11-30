@@ -27,7 +27,27 @@ namespace
         {"Portraits", "alan_turing.gcode", 574955},
         {"Test patterns", "pen_pressure_grid.gcode", 18233},
         {"Test patterns", "hatching_test.g", 9120},
+        // The commissioning plot, where Settings > Machine > Commissioning
+        // looks for it. Its size is the real file's, so the plan below
+        // matches it.
+        {"", "commissioning", -1},
+        {"commissioning", "commissioning_full.gcode", 505204},
     };
+
+    const char COMM_PATH[] = "commissioning/commissioning_full.gcode";
+    // tools/commissioning/make_commissioning_plot.py's plan, as generated.
+    const char COMM_PLAN_JSON[] =
+        "{\"version\":1,\"file\":\"commissioning_full.gcode\",\"totalLines\":25371,\"totalBytes\":505204,\"events\":["
+        "{\"name\":\"H1\",\"kind\":\"home\",\"pen\":\"BLACK\",\"colour\":\"#111111\",\"startLine\":7,\"lines\":12601,\"startByte\":288,\"bytes\":238581},"
+        "{\"name\":\"H2\",\"kind\":\"home\",\"pen\":\"BLACK\",\"colour\":\"#111111\",\"startLine\":12608,\"lines\":1137,\"startByte\":238869,\"bytes\":16891},"
+        "{\"name\":\"C2\",\"kind\":\"pen\",\"pen\":\"RED\",\"colour\":\"#d22b2b\",\"startLine\":13745,\"lines\":4637,\"startByte\":255760,\"bytes\":106185},"
+        "{\"name\":\"H3\",\"kind\":\"home\",\"pen\":\"RED\",\"colour\":\"#d22b2b\",\"startLine\":18382,\"lines\":1205,\"startByte\":361945,\"bytes\":18687},"
+        "{\"name\":\"C3\",\"kind\":\"pen\",\"pen\":\"BLUE\",\"colour\":\"#1f5fd6\",\"startLine\":19587,\"lines\":4570,\"startByte\":380632,\"bytes\":106095},"
+        "{\"name\":\"H4\",\"kind\":\"home\",\"pen\":\"BLUE\",\"colour\":\"#1f5fd6\",\"startLine\":24157,\"lines\":1214,\"startByte\":486727,\"bytes\":18477}]}";
+    // The TPPEN tag each pen change says, by stage.
+    const char *const COMM_PEN_TAGS[] = {nullptr, nullptr, "TPPEN:2:RED:#d22b2b", nullptr, "TPPEN:3:BLUE:#1f5fd6", nullptr};
+    const float COMM_PARK[3] = {297.0f, 20.0f, 5.0f};
+    const uint32_t COMM_PARK_MS = 1500;
     const int SIM_FILE_COUNT = sizeof(SIM_FILES) / sizeof(SIM_FILES[0]);
 
     // Only Y travel is known for the real machine (machine_extents.h); X is
@@ -85,8 +105,20 @@ namespace
     }
 }
 
+const MachineSim::CommStage MachineSim::COMM_STAGES[] = {
+    {"H1", true, 288, 238581, 9000},
+    {"H2", true, 238869, 16891, 4000},
+    {"C2", false, 255760, 106185, 6000},
+    {"H3", true, 361945, 18687, 4000},
+    {"C3", false, 380632, 106095, 6000},
+    {"H4", true, 486727, 18477, 4000},
+};
+const int MachineSim::COMM_STAGE_COUNT = sizeof(COMM_STAGES) / sizeof(COMM_STAGES[0]);
+const uint32_t MachineSim::COMM_TOTAL_BYTES = 505204;
+
 void MachineSim::reset()
 {
+    comm_ = false;
     state_ = State::Idle;
     heldFrom_ = State::Idle;
     // Parked somewhere mid-bed with the pen up, so the first jog visibly
@@ -166,7 +198,7 @@ void MachineSim::report(LineSink sink, void *ctx)
 
     char sd[300] = "";
     if (jobPath_[0])
-        snprintf(sd, sizeof(sd), "|SD:%.2f,%s", 100.0f * jobElapsedMs_ / DEMO_JOB_MS, jobPath_);
+        snprintf(sd, sizeof(sd), "|SD:%.2f,%s", comm_ ? commPct_ : 100.0f * jobElapsedMs_ / DEMO_JOB_MS, jobPath_);
 
     char line[512];
     snprintf(line, sizeof(line), "<%s|MPos:%.3f,%.3f,%.3f|FS:%d,0|WCO:%.3f,%.3f,%.3f%s>",
@@ -236,6 +268,7 @@ void MachineSim::command(bool raw, const char *text, LineSink sink, void *ctx)
             moving_ = false;
             jobPath_[0] = '\0';
             jobElapsedMs_ = 0;
+            comm_ = false;
             if (inMotion)
             {
                 state_ = State::Alarm;
@@ -321,6 +354,11 @@ bool MachineSim::lineCommand(const char *text, LineSink sink, void *ctx)
         memcpy(jobStartPos_, mpos_, sizeof(jobStartPos_));
         moving_ = false;
         state_ = State::Run;
+        comm_ = !strcmp(jobPath_, COMM_PATH);
+        commStage_ = 0;
+        commPhase_ = CommPhase::Tag;
+        commPhaseMs_ = 0;
+        commPct_ = 0;
         return true;
     }
 
@@ -403,7 +441,11 @@ void MachineSim::tick(LineSink sink, void *ctx)
     pumpInbox(sink, ctx);
     if (!moving_ && planCount_ > 0 && state_ != State::Hold && state_ != State::Alarm) nextPlannedMove();
 
-    if (state_ == State::Run && jobPath_[0])
+    if (comm_ && jobPath_[0])
+    {
+        commTick(dt, sink, ctx);
+    }
+    else if (state_ == State::Run && jobPath_[0])
     {
         jobElapsedMs_ += dt;
         if (jobElapsedMs_ >= DEMO_JOB_MS)
@@ -506,6 +548,126 @@ void MachineSim::tick(LineSink sink, void *ctx)
         lastReportMs_ = now;
         report(sink, ctx);
     }
+}
+
+void MachineSim::commTick(uint32_t dt, LineSink sink, void *ctx)
+{
+    const CommStage &s = COMM_STAGES[commStage_];
+    char msg[64];
+    float f;
+
+    switch (commPhase_)
+    {
+        case CommPhase::Tag:
+            if (state_ == State::Hold) return; // paused from the panel
+            snprintf(msg, sizeof(msg), "[MSG:TPSTAGE:%d:%d:%s]", commStage_ + 1, COMM_STAGE_COUNT, s.name);
+            say(sink, ctx, msg);
+            memcpy(jobStartPos_, mpos_, sizeof(jobStartPos_));
+            mpos_[2] = 5.0f; // G0Z5 first, either way
+            commPhase_ = s.home ? CommPhase::Homing : CommPhase::Parking;
+            state_ = s.home ? State::Home : State::Run;
+            commPhaseMs_ = 0;
+            break;
+
+        case CommPhase::Homing:
+            commPhaseMs_ += dt;
+            f = commPhaseMs_ >= HOMING_MS ? 1.0f : (float)commPhaseMs_ / HOMING_MS;
+            for (int a = 0; a < 2; a++) mpos_[a] = jobStartPos_[a] * (1.0f - f);
+            if (f >= 1.0f)
+            {
+                state_ = State::Run;
+                commPhase_ = CommPhase::Drawing;
+                commPhaseMs_ = 0;
+            }
+            break;
+
+        case CommPhase::Parking:
+            if (state_ == State::Hold) return;
+            commPhaseMs_ += dt;
+            f = commPhaseMs_ >= COMM_PARK_MS ? 1.0f : (float)commPhaseMs_ / COMM_PARK_MS;
+            for (int a = 0; a < 2; a++) mpos_[a] = jobStartPos_[a] + (COMM_PARK[a] - jobStartPos_[a]) * f;
+            if (f >= 1.0f)
+            {
+                // The pen-change tag, then M0: held until cycle start.
+                snprintf(msg, sizeof(msg), "[MSG:%s]", COMM_PEN_TAGS[commStage_] ? COMM_PEN_TAGS[commStage_] : "TPPEN:1:BLACK:#111111");
+                say(sink, ctx, msg);
+                heldFrom_ = State::Run;
+                state_ = State::Hold;
+                holdStartedMs_ = millis() - HOLD_DECEL_MS; // already stopped: a reset here doesn't alarm
+                commPhase_ = CommPhase::Waiting;
+            }
+            break;
+
+        case CommPhase::Waiting:
+            if (state_ != State::Run) return; // '~' resumes to Run
+            commPhase_ = CommPhase::Drawing;
+            commPhaseMs_ = 0;
+            break;
+
+        case CommPhase::Drawing:
+        {
+            if (state_ != State::Run) return;
+            commPhaseMs_ += dt;
+            f = (float)commPhaseMs_ / s.drawMs;
+            if (f >= 1.0f)
+            {
+                mpos_[2] = 5.0f;
+                if (++commStage_ >= COMM_STAGE_COUNT)
+                {
+                    comm_ = false;
+                    jobPath_[0] = '\0';
+                    commPct_ = 0;
+                    memcpy(mpos_, COMM_PARK, sizeof(mpos_));
+                    state_ = State::Idle;
+                    say(sink, ctx, "[MSG:INFO: Program End]");
+                    return;
+                }
+                commPhase_ = CommPhase::Tag;
+                commPhaseMs_ = 0;
+                break;
+            }
+            // Something like the real thing, for the plot mirror: this
+            // event's diameter through the centre rosette, then a ring.
+            const float CX = 222.0f, CY = 210.0f, R = 145.0f;
+            float a = (float)M_PI / 6.0f * commStage_;
+            if (f < 0.4f)
+            {
+                float u = f / 0.4f * 2.0f - 1.0f;
+                mpos_[0] = CX + R * u * cosf(a);
+                mpos_[1] = CY + R * u * sinf(a);
+            }
+            else
+            {
+                float r = 24.0f + 20.0f * commStage_;
+                float th = a + (f - 0.4f) / 0.6f * 2.0f * (float)M_PI;
+                mpos_[0] = CX + r * cosf(th);
+                mpos_[1] = CY + r * sinf(th);
+            }
+            mpos_[2] = 0.0f;
+            break;
+        }
+    }
+
+    // SD:<pct> as the real file's bytes would give it.
+    float within = commPhase_ == CommPhase::Drawing ? (float)commPhaseMs_ / s.drawMs : 0.0f;
+    if (within > 1.0f) within = 1.0f;
+    const CommStage &cur = COMM_STAGES[commStage_ < COMM_STAGE_COUNT ? commStage_ : COMM_STAGE_COUNT - 1];
+    commPct_ = 100.0f * (cur.startByte + cur.bytes * within) / COMM_TOTAL_BYTES;
+}
+
+bool MachineSim::httpGet(const char *path, String &out) const
+{
+    if (!strncmp(path, "/upload?path=/", 14))
+    {
+        out = listJson(path + 14);
+        return true;
+    }
+    if (!strcmp(path, "/sd/commissioning/commissioning_plan.json"))
+    {
+        out = COMM_PLAN_JSON;
+        return true;
+    }
+    return false; // a 404
 }
 
 String MachineSim::listJson(const char *dir) const
