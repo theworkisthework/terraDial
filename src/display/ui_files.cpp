@@ -111,9 +111,15 @@ namespace
         else showHubMessage("No jobs", "SD card empty");
     }
 
+    // A list held back while the machine plots (FluidNCClient::fileListHeld)
+    // would otherwise sit on "Loading..." for the whole job.
+    bool shownHeld = false;
+
     void showLoadingHub()
     {
-        showHubMessage("Loading...", curDir[0] ? curDir : "SD card");
+        shownHeld = fluidNC.fileListHeld();
+        if (shownHeld) showHubMessage("Plotting", "Files after job");
+        else showHubMessage("Loading...", curDir[0] ? curDir : "SD card");
     }
 
     void refreshHub(int index)
@@ -162,9 +168,9 @@ namespace
         // screen can be opened against a list that's about to be replaced.
         // (The spirograph needs no list, so at the root it stays.)
         ring.setCount(spiroSlots());
+        fluidNC.requestFileList(curDir); // first, so the hub can say if it's held
         if (spiroSlots()) refreshHub(0);
         else showLoadingHub();
-        fluidNC.requestFileList(curDir);
     }
 
     // Up one folder. False at the root, where "back" means leave the screen.
@@ -391,11 +397,14 @@ void uiFilesSetFocused(bool focused)
     if (!focused) return;
     // Straight away from what's already here, so the spirograph entry
     // follows its setting even while the plotter is out of reach.
-    rebuildList();
+    // Mid-job the list you last had stays up (the refresh waits for the job
+    // to end), so request before rebuilding: an empty ring can say why.
     fluidNC.requestFileList(curDir);
+    rebuildList();
     // The fetch waits for a connection; until then, say why nothing's
     // coming rather than show "Loading..." indefinitely.
     if (!fluidNC.status().connected && ring.count() == 0) showHubMessage("Offline", "Can't reach plotter");
+    else if (ring.count() == 0 && fluidNC.fileListHeld()) showLoadingHub();
 }
 
 int uiFilesSpiroSlots() { return spiroSlots(); }
@@ -428,6 +437,9 @@ void uiFilesHandleDoubleClick()
 
 void uiFilesUpdate()
 {
+    // Held listing started or released while the hub is waiting on it.
+    if (ring.count() == 0 && fluidNC.fileListHeld() != shownHeld) showLoadingHub();
+
     if (!fluidNC.fileListReady()) return;
     fluidNC.clearFileListReady();
 

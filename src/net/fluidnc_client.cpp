@@ -385,7 +385,8 @@ void FluidNCClient::demoUpdate()
     }
     sim_.tick(simSink, this);
 
-    if (fileListRequested_)
+    // Held mid-job like the real thing, so demo shows what you'd see.
+    if (fileListRequested_ && !listingUnsafe())
     {
         fileListRequested_ = false;
         char dir[SD_DIR_MAX] = "";
@@ -471,9 +472,32 @@ void FluidNCClient::update()
     wsClient.loop();
     if (fileListRequested_)
     {
-        fileListRequested_ = false;
-        fetchFileList();
+        if (listingUnsafe())
+        {
+            // Stays requested: it runs once the job is over.
+            if (!listHoldLogged_) Serial.println("[fluidnc] SD listing held until the machine is idle");
+            listHoldLogged_ = true;
+        }
+        else
+        {
+            listHoldLogged_ = false;
+            fileListRequested_ = false;
+            fetchFileList();
+        }
     }
+}
+
+bool FluidNCClient::listingUnsafe() const
+{
+    MachineMode m = status_.mode;
+    if (m == MachineMode::Run || m == MachineMode::Hold || status_.jobActive) return true;
+    uint32_t now = millis();
+    if (everBusy_ && now - lastBusyAt_ < JOB_GAP_MS) return true;
+    // Just connected: the first status report is on its way (the connect
+    // asks for one), and the machine may already be plotting.
+    if (!demoActive_ && status_.connected && m == MachineMode::Boot && now - wsConnectedAt_ < FIRST_STATUS_WAIT_MS)
+        return true;
+    return false;
 }
 
 // Blocks the network task for the length of one HTTP request, which is
@@ -537,6 +561,7 @@ void FluidNCClient::onWsEvent(uint8_t type, uint8_t *payload, size_t length)
         case WStype_CONNECTED:
             Serial.println("[fluidnc] websocket connected");
             status_.connected = true;
+            wsConnectedAt_ = millis();
             lineLen_ = 0; // never glue a fresh connection onto a half-received line
             newChannel();
             // Re-issued on every (re)connect -- auto-reporting is per-channel
@@ -649,6 +674,12 @@ void FluidNCClient::applyState(const char *state)
     else if (!strncmp(state, "Sleep", 5)) next = MachineMode::Idle;
     bool idle = !strncmp(state, "Idle", 4);
     if (!idle) jobIdling_ = false;
+    if (!strncmp(state, "Run", 3) || !strncmp(state, "Jog", 3) || !strncmp(state, "Hold", 4) ||
+        !strncmp(state, "Door", 4))
+    {
+        lastBusyAt_ = millis();
+        everBusy_ = true;
+    }
     if (idle && status_.jobActive && status_.mode == MachineMode::Run)
     {
         // Mid-job pen lift or drop, most likely: stay Run (and the job up)
