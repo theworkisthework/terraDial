@@ -207,7 +207,10 @@ namespace
             // The run starts from that screen, and the pen-change prompt
             // brings it back itself; a Run after each home or pen change
             // must not yank someone off whatever else they're looking at.
-            if (!uiCommissionActive())
+            // Nor a spirograph: it's streamed, not a file, and its own
+            // screen shows it drawing. FluidNC 4.1 can still put SD: in the
+            // report, and Job Progress then sat at 0%.
+            if (!uiCommissionActive() && !uiSpiroPlotActive())
             {
                 jobFlowActive = true;
                 goTo(JOB_PROGRESS_SCREEN_INDEX, LV_SCR_LOAD_ANIM_FADE_ON);

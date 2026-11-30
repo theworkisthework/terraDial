@@ -4,6 +4,7 @@
 #include <WebSocketsClient.h>
 #include <HTTPClient.h>
 #include <string.h>
+#include <math.h>
 #include "../config/settings.h"
 #include "host_spec.h"
 #include "demo_mode.h"
@@ -852,10 +853,12 @@ void FluidNCClient::applyState(const char *state)
     else if (!strncmp(state, "Alarm", 5)) next = MachineMode::Alarm;
     else if (!strncmp(state, "Home",  4)) next = MachineMode::Homing;
     else if (!strncmp(state, "Sleep", 5)) next = MachineMode::Idle;
-    bool idle = !strncmp(state, "Idle", 4);
+    // after_homing done moving but still reported as Run: see macroSettled_.
+    bool settledMacro = macroSettled_ && !strncmp(state, "Run", 3);
+    bool idle = !strncmp(state, "Idle", 4) || settledMacro;
     if (!idle) jobIdling_ = false;
-    if (!strncmp(state, "Run", 3) || !strncmp(state, "Jog", 3) || !strncmp(state, "Hold", 4) ||
-        !strncmp(state, "Door", 4))
+    if (!settledMacro && (!strncmp(state, "Run", 3) || !strncmp(state, "Jog", 3) || !strncmp(state, "Hold", 4) ||
+                          !strncmp(state, "Door", 4)))
     {
         lastBusyAt_ = millis();
         everBusy_ = true;
@@ -878,7 +881,11 @@ void FluidNCClient::applyState(const char *state)
         jobIdling_ = false;
     }
 
-    if (idle)
+    if (settledMacro && !status_.jobActive)
+    {
+        next = MachineMode::Idle; // the end of a home, not of a job: no Done
+    }
+    else if (idle)
     {
         bool wasJob = (status_.mode == MachineMode::Run) && (millis() - runStartedAt_ > MIN_JOB_MS);
         if (wasJob) { next = MachineMode::Done; doneAt_ = millis(); }
@@ -888,7 +895,10 @@ void FluidNCClient::applyState(const char *state)
 
     // A job home ($H in the file) leaves the job running: the SD: field is
     // back as soon as the next line is.
-    if (next == MachineMode::Run && status_.mode != MachineMode::Run && status_.mode != MachineMode::Homing)
+    // Outside a job, a home's run-out is a fresh start: carrying the clock
+    // over made the end of every home look like the end of a long job (Done).
+    if (next == MachineMode::Run && status_.mode != MachineMode::Run &&
+        !(status_.mode == MachineMode::Homing && status_.jobActive))
         runStartedAt_ = millis();
     // Resumed, by us or from elsewhere (terraForge, the web UI): whatever
     // hold the dial asked for is over, so the next Hold isn't ours.
@@ -1011,8 +1021,6 @@ void FluidNCClient::handleLine(char *line)
         // the pendant showing an empty ring at 0%, which is the whole point
         // of having a pendant missed. Gated on Run/Hold so a trailing SD:
         // in a post-job status report can't keep the flag raised.
-        if (status_.mode == MachineMode::Run || status_.mode == MachineMode::Hold)
-            status_.jobActive = true;
         char *comma = strchr(sd + 3, ',');
         if (comma)
         {
@@ -1022,11 +1030,50 @@ void FluidNCClient::handleLine(char *line)
                 status_.jobFilename[i++] = *comma++;
             status_.jobFilename[i] = '\0';
         }
+        // The after_homing macro reports as SD:...,after_homing, but it's
+        // part of a home, not a print job (see macroSettled_).
+        bool macro = !strcmp(status_.jobFilename, "after_homing");
+        if ((status_.mode == MachineMode::Run || status_.mode == MachineMode::Hold) && !status_.jobActive && !macro)
+        {
+            status_.jobActive = true;
+            Serial.printf("[fluidnc] job seen in status: %s\n", line);
+        }
     }
     else
     {
         status_.jobPercent = -1;
         status_.jobFilename[0] = '\0';
+    }
+    watchAfterHoming();
+}
+
+// After every status report: has the after_homing macro stopped moving?
+// Takes effect from the next report (applyState runs before this).
+void FluidNCClient::watchAfterHoming()
+{
+    bool inMacro = status_.jobPercent >= 0 && !strcmp(status_.jobFilename, "after_homing");
+    uint32_t now = millis();
+    if (!inMacro || !status_.havePos)
+    {
+        if (macroSettled_) Serial.println("[fluidnc] after_homing over");
+        macroSettled_ = false;
+        macroStillSince_ = now;
+        return;
+    }
+    float pos[3] = {status_.mposX, status_.mposY, status_.mposZ};
+    bool moved = false;
+    for (int a = 0; a < 3; a++)
+        if (fabsf(pos[a] - macroPos_[a]) > 0.005f) moved = true;
+    if (moved)
+    {
+        memcpy(macroPos_, pos, sizeof(macroPos_));
+        macroStillSince_ = now;
+        macroSettled_ = false;
+    }
+    else if (!macroSettled_ && now - macroStillSince_ >= MACRO_SETTLE_MS)
+    {
+        macroSettled_ = true;
+        Serial.println("[fluidnc] after_homing has stopped moving but FluidNC still says Run: counting it as Idle");
     }
 }
 

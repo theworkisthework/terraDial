@@ -267,6 +267,7 @@ namespace
         if (!plot.active) return;
         plot.active = false;
         plot.ticket = 0;
+        Serial.printf("[spiro] plot over at line %d of %d: %s\n", plot.next, plot.total, why ? why : "");
         setResult(why);
     }
 

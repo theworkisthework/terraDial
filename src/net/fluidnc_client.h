@@ -300,6 +300,19 @@ private:
     // a job is running, Idle only ends it after JOB_GAP_MS of nothing else.
     bool jobIdling_ = false;
     uint32_t jobIdleSince_ = 0;
+
+    // FluidNC 4.1.1 runs the after_homing macro (G0 X0 Y0 on the terraPen)
+    // as a file job, and keeps reporting Run with SD:100.00,after_homing
+    // long after the move has finished -- 40s and counting, seen on the
+    // A2X. Everything that homes then waits for Idle (spirograph, Park, bed
+    // mesh, commissioning) and hung on "Homing...". So once the head has
+    // sat still for MACRO_SETTLE_MS inside that macro, its Run counts as
+    // Idle. The macro is never counted as a print job either.
+    bool macroSettled_ = false;
+    uint32_t macroStillSince_ = 0;
+    float macroPos_[3] = {0, 0, 0};
+    static const uint32_t MACRO_SETTLE_MS = 1000;
+    void watchAfterHoming();
     static const uint32_t JOB_GAP_MS = 3000;
 
     SdFileList sdFiles_;
