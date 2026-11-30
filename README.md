@@ -97,6 +97,7 @@ Not in any menu: these open by themselves when they're needed.
 |:--:|:--:|:--:|
 | <img src="docs/screens/radial-keyboard.svg?v=2" width="180"><br>**Radial keyboard** — opens when you tap a text field | <img src="docs/screens/idle-brand-drawing.svg?v=1" width="180"><br>**Idle** — the mark drawing itself, before sleep | <img src="docs/screens/idle-brand.svg?v=2" width="180"><br>**Idle** — drawn, with name and site |
 | <img src="docs/screens/job-progress-mirror.svg?v=1" width="180"><br>**Job progress** — the plot mirrored as it's drawn | <img src="docs/screens/job-progress.svg?v=2" width="180"><br>**Job progress: controls** — a tap, or a pause, brings them up | <img src="docs/screens/alarm-clear.svg?v=2" width="180"><br>**Alarm clear** — appears on alarm |
+| <img src="docs/screens/commission-stages.svg?v=1" width="180"><br>**Commissioning plot** — Settings > Machine; each stage in its pen's colour | <img src="docs/screens/commission-pen-change.svg?v=1" width="180"><br>**Pen change** — wakes the screen and strobes the ring in the next pen's colour until resumed (two clicks) | |
 
 ## Hardware
 

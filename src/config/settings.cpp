@@ -66,6 +66,10 @@ namespace Config
         settings.bedWidthMm = prefs.getUShort("bedW", 594);
         settings.bedHeightMm = prefs.getUShort("bedH", 420);
         settings.bedCentreOrigin = prefs.getBool("bedCentre", false);
+        settings.penStrobeMin = prefs.getUChar("penStrobe", 2);
+        if (settings.penStrobeMin < 1 || settings.penStrobeMin > 30) settings.penStrobeMin = 2;
+        settings.penRemindMin = prefs.getUChar("penRemind", 5);
+        if (settings.penRemindMin < 1 || settings.penRemindMin > 60) settings.penRemindMin = 5;
         copyToBuf(settings.penUpCmd, sizeof(settings.penUpCmd), prefs.getString("penUpCmd", PEN_UP_CMD));
         copyToBuf(settings.penDownCmd, sizeof(settings.penDownCmd), prefs.getString("penDownCmd", PEN_DOWN_CMD));
         copyToBuf(settings.wifiSsid, sizeof(settings.wifiSsid), prefs.getString("wifiSsid", WIFI_SSID));
@@ -92,6 +96,8 @@ namespace Config
         prefs.putUShort("bedW", settings.bedWidthMm);
         prefs.putUShort("bedH", settings.bedHeightMm);
         prefs.putBool("bedCentre", settings.bedCentreOrigin);
+        prefs.putUChar("penStrobe", settings.penStrobeMin);
+        prefs.putUChar("penRemind", settings.penRemindMin);
         prefs.putString("penUpCmd", settings.penUpCmd);
         prefs.putString("penDownCmd", settings.penDownCmd);
         prefs.putString("wifiSsid", settings.wifiSsid);

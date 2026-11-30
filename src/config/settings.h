@@ -61,6 +61,12 @@ struct AppSettings
     uint16_t bedWidthMm;
     uint16_t bedHeightMm;
     bool bedCentreOrigin;    // X0 Y0 in the middle of the bed, not a corner
+    // Commissioning plot (Settings > Machine > Commissioning, display/
+    // ui_commission.h): how long a pen-change prompt strobes the ring
+    // before dropping to a slow pulse, and how often after that it strobes
+    // again briefly as a reminder. Minutes.
+    uint8_t penStrobeMin;
+    uint8_t penRemindMin;
     char penUpCmd[48];
     char penDownCmd[48];
     char wifiSsid[33];

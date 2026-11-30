@@ -16,6 +16,7 @@
 #include "ui_spiro.h"
 #include "ui_asteroids.h"
 #include "ui_bedmesh.h"
+#include "ui_commission.h"
 #include "../input/encoder.h"
 #include "radial_keyboard.h"
 #include "fancy_qr.h"
@@ -26,7 +27,7 @@
 
 namespace
 {
-    const int SCREEN_COUNT = 14;
+    const int SCREEN_COUNT = 15;
     const int DIAL_SCREEN_INDEX = 0;
     const int JOG_SCREEN_INDEX = 1;
     const int FILES_SCREEN_INDEX = 2;
@@ -41,6 +42,7 @@ namespace
     const int SPIRO_SCREEN_INDEX = 11; // the easter egg -- no dial slot
     const int ASTEROIDS_SCREEN_INDEX = 12; // the other one
     const int BEDMESH_SCREEN_INDEX = 13;   // from Settings > Machine
+    const int COMMISSION_SCREEN_INDEX = 14; // likewise
 
     lv_obj_t *screens[SCREEN_COUNT];
     int currentIndex = DIAL_SCREEN_INDEX;
@@ -70,6 +72,7 @@ namespace
         if (currentIndex == SPIRO_SCREEN_INDEX) uiSpiroOnShow();
         if (currentIndex == ASTEROIDS_SCREEN_INDEX) uiAsteroidsOnShow();
         if (currentIndex == BEDMESH_SCREEN_INDEX) uiBedMeshOnShow();
+        if (currentIndex == COMMISSION_SCREEN_INDEX) uiCommissionOnShow();
 
         // Walking into Progress on a live job re-arms the flag that the
         // walk *out* cleared, so the job still hands the screen back to the
@@ -112,6 +115,13 @@ namespace
     bool onDialStatusTap()
     {
         const FluidNCStatus &st = fluidNC.status();
+        // A commissioning run has its own screen, homes and pen changes
+        // included.
+        if (uiCommissionActive() && st.mode != MachineMode::Alarm)
+        {
+            goTo(COMMISSION_SCREEN_INDEX, LV_SCR_LOAD_ANIM_FADE_ON);
+            return true;
+        }
         if (st.jobActive)
         {
             goTo(JOB_PROGRESS_SCREEN_INDEX, LV_SCR_LOAD_ANIM_FADE_ON);
@@ -191,8 +201,17 @@ namespace
         else if (mode == MachineMode::Run && jobActive &&
                  (lastMode != MachineMode::Run || jobStarted))
         {
-            jobFlowActive = true;
-            goTo(JOB_PROGRESS_SCREEN_INDEX, LV_SCR_LOAD_ANIM_FADE_ON);
+            // The commissioning plot is followed on its own screen, which
+            // also has the summary at the end -- so no Job Progress, and no
+            // jobFlowActive to send the screen to the dial when it's over.
+            // The run starts from that screen, and the pen-change prompt
+            // brings it back itself; a Run after each home or pen change
+            // must not yank someone off whatever else they're looking at.
+            if (!uiCommissionActive())
+            {
+                jobFlowActive = true;
+                goTo(JOB_PROGRESS_SCREEN_INDEX, LV_SCR_LOAD_ANIM_FADE_ON);
+            }
         }
         else if (jobFlowActive &&
                  (lastMode == MachineMode::Run || lastMode == MachineMode::Hold) && idle)
@@ -222,6 +241,7 @@ namespace UiNav
         screens[SPIRO_SCREEN_INDEX] = uiSpiroCreate();
         screens[ASTEROIDS_SCREEN_INDEX] = uiAsteroidsCreate();
         screens[BEDMESH_SCREEN_INDEX] = uiBedMeshCreate();
+        screens[COMMISSION_SCREEN_INDEX] = uiCommissionCreate();
 
         uiDialSetHandlers(onDialOpen, onDialStatusTap);
 
@@ -438,6 +458,19 @@ namespace UiNav
             return;
         }
 
+        // Commissioning: turning does nothing -- at a pen change the head is
+        // parked over the registration marks, and a nudge would spoil what
+        // the plot measures. A click does the main button (start, pause, or
+        // the two-click resume at a pen change). Long press leaves; the run
+        // carries on and the next pen change brings the screen back.
+        if (currentIndex == COMMISSION_SCREEN_INDEX)
+        {
+            uiCommissionHandleRotate(delta);
+            if (ev == ButtonEvent::Click) uiCommissionHandleClick();
+            else if (ev == ButtonEvent::LongPress) goTo(DIAL_SCREEN_INDEX, LV_SCR_LOAD_ANIM_FADE_ON);
+            return;
+        }
+
         // Asteroids: the knob turns the ship, a click fires, and a long
         // press asks before quitting -- the game owns back, so it isn't
         // thrown away by a thumb that held the knob a moment too long.
@@ -475,6 +508,11 @@ namespace UiNav
     void goBedMesh()
     {
         goTo(BEDMESH_SCREEN_INDEX, LV_SCR_LOAD_ANIM_FADE_ON);
+    }
+
+    void goCommission()
+    {
+        goTo(COMMISSION_SCREEN_INDEX, LV_SCR_LOAD_ANIM_FADE_ON);
     }
 
     void goAsteroids()

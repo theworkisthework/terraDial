@@ -39,7 +39,32 @@ public:
     // The listing of `dir` ("" is the root) as FluidNC's GET /upload JSON.
     String listJson(const char *dir) const;
 
+    // A GET from the web server: a listing ("/upload?path=/<dir>") or a
+    // file ("/sd/<path>") -- only the commissioning plan has contents.
+    bool httpGet(const char *path, String &out) const;
+
 private:
+    // The commissioning plot (tools/commissioning), run from the demo card
+    // as a script rather than the usual 45s fan of arcs: each stage
+    // announces itself with a TPSTAGE tag, homes or parks for a pen change
+    // (TPPEN, then M0: Hold until '~'), then draws for a while. Progress is
+    // reported against the real file's byte offsets, as served in the plan.
+    struct CommStage
+    {
+        const char *name;
+        bool home;
+        uint32_t startByte, bytes, drawMs;
+    };
+    static const CommStage COMM_STAGES[];
+    static const int COMM_STAGE_COUNT;
+    static const uint32_t COMM_TOTAL_BYTES;
+    enum class CommPhase : uint8_t { Tag, Homing, Parking, Waiting, Drawing };
+    bool comm_ = false;
+    int commStage_ = 0;
+    CommPhase commPhase_ = CommPhase::Tag;
+    uint32_t commPhaseMs_ = 0; // time in this phase, excluding Hold
+    float commPct_ = 0;
+    void commTick(uint32_t dt, LineSink sink, void *ctx);
     enum class State : uint8_t { Idle, Jog, Run, Hold, Home, Alarm };
 
     static const uint32_t REPORT_MS = 100;       // matches $Report/Interval=100

@@ -388,6 +388,18 @@ void FluidNCClient::demoUpdate()
     // Nothing reaches the machine in demo: an upload just succeeds.
     if (uploadState_ == UploadState::Pending) uploadState_ = UploadState::Ok;
 
+    // A fetch is answered from the simulated card -- held mid-job like the
+    // real thing.
+    if (fetchState_ == UploadState::Pending && !listingUnsafe() && fileMutex_ &&
+        xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) == pdTRUE)
+    {
+        String body;
+        bool ok = sim_.httpGet(fetchPath_, body);
+        fetchBody_ = ok ? body : String();
+        fetchState_ = ok ? UploadState::Ok : UploadState::Failed;
+        xSemaphoreGive(fileMutex_);
+    }
+
     // Held mid-job like the real thing, so demo shows what you'd see.
     if (fileListRequested_ && !listingUnsafe())
     {
@@ -474,6 +486,7 @@ void FluidNCClient::update()
     drainCommandQueue();
     wsClient.loop();
     serviceUpload();
+    serviceFetch();
     if (fileListRequested_)
     {
         if (listingUnsafe())
@@ -565,6 +578,106 @@ bool FluidNCClient::postSdFile(const char *name, const String &content)
     }
     Serial.printf("[fluidnc] upload /%s (%u bytes): HTTP %d\n", name, (unsigned)content.length(), code);
     return code >= 200 && code < 300;
+}
+
+bool FluidNCClient::requestHttpText(const char *path)
+{
+    if (fetchSending_ || !fileMutex_ || strlen(path) >= sizeof(fetchPath_)) return false;
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+    strcpy(fetchPath_, path);
+    fetchBody_ = String();
+    fetchState_ = UploadState::Pending;
+    xSemaphoreGive(fileMutex_);
+    return true;
+}
+
+bool FluidNCClient::takeFetchedText(String &out)
+{
+    if (fetchState_ != UploadState::Ok || !fileMutex_) return false;
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+    out = fetchBody_;
+    fetchBody_ = String();
+    fetchState_ = UploadState::None;
+    xSemaphoreGive(fileMutex_);
+    return true;
+}
+
+// networkTask only. Held while the machine is busy, for the same reason as
+// an upload.
+void FluidNCClient::serviceFetch()
+{
+    if (fetchState_ != UploadState::Pending || listingUnsafe()) return;
+    char path[sizeof(fetchPath_)];
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) != pdTRUE) return;
+    strcpy(path, fetchPath_);
+    fetchSending_ = true;
+    xSemaphoreGive(fileMutex_);
+
+    String body;
+    bool ok = httpGetText(path, body);
+    if (xSemaphoreTake(fileMutex_, pdMS_TO_TICKS(50)) == pdTRUE)
+    {
+        fetchBody_ = ok ? body : String();
+        // Superseded while it was out: leave the newer request pending.
+        if (strcmp(path, fetchPath_) == 0) fetchState_ = ok ? UploadState::Ok : UploadState::Failed;
+        xSemaphoreGive(fileMutex_);
+    }
+    fetchSending_ = false;
+}
+
+bool FluidNCClient::httpGetText(const char *path, String &out)
+{
+    String url = "http://" + resolvedIp_.toString() + ":" + String(httpPort_) + path;
+    HTTPClient http;
+    http.setTimeout(10000);
+    http.setConnectTimeout(3000);
+    int code = -1;
+    int size = -1;
+    if (http.begin(url))
+    {
+        code = http.GET();
+        size = http.getSize(); // -1 when chunked: the length check below still applies
+        if (code == HTTP_CODE_OK && size <= (int)FETCH_MAX) out = http.getString();
+        http.end();
+    }
+    Serial.printf("[fluidnc] GET %s: HTTP %d, %u bytes\n", path, code, (unsigned)out.length());
+    return code == HTTP_CODE_OK && out.length() > 0 && out.length() <= FETCH_MAX;
+}
+
+bool FluidNCClient::tpTag(uint32_t seq, char *out, size_t outSize) const
+{
+    if (!outSize) return false;
+    out[0] = '\0';
+    uint32_t newest = tpTagSeq_;
+    if (seq == 0 || seq > newest || newest - seq >= (uint32_t)TP_TAG_SLOTS) return false;
+    strncpy(out, tpTags_[(seq - 1) % TP_TAG_SLOTS], outSize - 1);
+    out[outSize - 1] = '\0';
+    // Re-checked: if the writer lapped this slot while it was being read,
+    // what was copied may be half of a newer tag.
+    return tpTagSeq_ - seq < (uint32_t)TP_TAG_SLOTS;
+}
+
+// A TPSTAGE/TPPEN tag anywhere in the line -- FluidNC may wrap a comment
+// message as "[MSG:...]" or "[MSG:INFO: ...]", so the prefix isn't relied
+// on. Stored from the tag to the closing bracket.
+bool FluidNCClient::noteTpTag(const char *line)
+{
+    const char *tag = strstr(line, "TPSTAGE:");
+    if (!tag) tag = strstr(line, "TPPEN:");
+    if (!tag) return false;
+    uint32_t seq = tpTagSeq_ + 1;
+    char *slot = tpTags_[(seq - 1) % TP_TAG_SLOTS];
+    size_t i = 0;
+    while (tag[i] && tag[i] != ']' && i < TP_TAG_LEN - 1)
+    {
+        slot[i] = tag[i];
+        i++;
+    }
+    slot[i] = '\0';
+    __sync_synchronize(); // the slot lands before the count that publishes it
+    tpTagSeq_ = seq;
+    Serial.printf("[fluidnc] tag %lu: %s\n", (unsigned long)seq, slot);
+    return true;
 }
 
 // Blocks the network task for the length of one HTTP request, which is
@@ -747,11 +860,14 @@ void FluidNCClient::applyState(const char *state)
         lastBusyAt_ = millis();
         everBusy_ = true;
     }
-    if (idle && status_.jobActive && status_.mode == MachineMode::Run)
+    if (idle && status_.jobActive && (status_.mode == MachineMode::Run || status_.mode == MachineMode::Homing))
     {
         // Mid-job pen lift or drop, most likely: stay Run (and the job up)
         // until it's been idle long enough to really be over. Otherwise
         // every screen and the ring follow the machine flicking Run/Idle.
+        // The same after a $H inside a job (the commissioning plot homes
+        // between stages): the moment between the home finishing and the
+        // next line running can report Idle.
         uint32_t now = millis();
         if (!jobIdling_)
         {
@@ -770,8 +886,14 @@ void FluidNCClient::applyState(const char *state)
         else next = MachineMode::Idle;
     }
 
-    if (next == MachineMode::Run && status_.mode != MachineMode::Run) runStartedAt_ = millis();
-    if (next != MachineMode::Run && next != MachineMode::Hold) status_.jobActive = false;
+    // A job home ($H in the file) leaves the job running: the SD: field is
+    // back as soon as the next line is.
+    if (next == MachineMode::Run && status_.mode != MachineMode::Run && status_.mode != MachineMode::Homing)
+        runStartedAt_ = millis();
+    // Resumed, by us or from elsewhere (terraForge, the web UI): whatever
+    // hold the dial asked for is over, so the next Hold isn't ours.
+    if (next == MachineMode::Run && status_.mode == MachineMode::Hold) holdRequested_ = false;
+    if (next != MachineMode::Run && next != MachineMode::Hold && next != MachineMode::Homing) status_.jobActive = false;
     // Every mode change, with the word FluidNC actually sent: the screens
     // follow these, so this is the record to read when one jumps about.
     if (next != status_.mode)
@@ -829,7 +951,7 @@ void FluidNCClient::handleLine(char *line)
     {
         bool ok = !strncmp(line, "ok", 2);
         if (ok || !strncmp(line, "error:", 6)) noteAck(ok);
-        if (!ok)
+        if (!ok && !noteTpTag(line))
         {
             Serial.printf("[fluidnc] %s\n", line);
             noteMessage(line);
@@ -912,9 +1034,21 @@ void FluidNCClient::handleLine(char *line)
 // stalled socket can never stall a button press (see the THREADING note in
 // the header).
 void FluidNCClient::requestStatus() { enqueue(true, "?"); }
-void FluidNCClient::feedHold()      { enqueue(true, "!"); }
-void FluidNCClient::resume()        { enqueue(true, "~"); }
-void FluidNCClient::softReset()     { enqueue(true, "\x18"); }
+void FluidNCClient::feedHold()
+{
+    holdRequested_ = true;
+    enqueue(true, "!");
+}
+void FluidNCClient::resume()
+{
+    holdRequested_ = false;
+    enqueue(true, "~");
+}
+void FluidNCClient::softReset()
+{
+    holdRequested_ = false;
+    enqueue(true, "\x18");
+}
 
 // Homing used to be an unconditional "$X then $H" pair enqueued together,
 // which meant both lines hit the websocket in the same drain, microseconds

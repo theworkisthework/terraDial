@@ -64,6 +64,55 @@ job's first report matches the last report of the previous one, it hits the
 "no new report" early return and the first segment is never recorded.
 The mirror also lags the pen a little; not looked into yet.
 
+## Commissioning plot
+
+Written on 2026-11-30 without a plotter to hand: the FluidNC behaviour the
+screen depends on is untested on the A2X. Check each of these on the first
+real run, and update or remove the entry.
+
+### Does `$H` run from inside an SD job?
+`tools/commissioning/make_commissioning_plot.py`, `src/display/ui_commission.cpp`
+
+The plot homes between stages with `$H` lines in the file. If FluidNC refuses
+`$` commands from SD, or ends the job at the first one, the run stops at H1
+and the screen says "The job ended at H1". The dial treats Homing mid-job as
+part of the job (`applyState()` keeps `jobActive` through it). Whether the
+status report still carries `SD:` while homing is also unknown. Without it,
+the stage ring just doesn't fill during a home.
+
+### Does `M0` from SD hold until `~`?
+`src/display/ui_commission.cpp` -- `onModeChange()`
+
+The pen-change prompt opens on a Hold the dial didn't ask for, and the resume
+it sends is `~`. That assumes FluidNC reports `M0` from an SD job as `Hold:0`
+and resumes on cycle start, as Grbl does. If `M0` ends the job or is ignored,
+the prompt never opens. The fallback is a dwell plus a feed hold the dial
+sends itself, which is a worse design; talk to Ed before building it. To find
+out, watch the serial log for `[fluidnc] state Hold:0 -> mode ...` at C2.
+
+### Do `(MSG,...)` comments reach the dial's websocket?
+`src/net/fluidnc_client.cpp` -- `noteTpTag()`
+
+The dial follows the stages from `TPSTAGE`/`TPPEN` tags when they arrive, and
+logs each one as `[fluidnc] tag N: ...`. FluidNC may send `(MSG,...)` comments
+only to the channel that started the job, or nowhere. If no tags show up, the
+screen falls back on the plan:
+- homing cycles and unexplained holds, counted in order;
+- the `SD:` percentage, measured against each stage's byte offset.
+
+That works, but in fallback a pause from terraForge or the web UI counts as a
+pen change. Pauses from the dial itself never count, whichever way it's
+running.
+
+### A dial restart mid-run loses the run
+`src/display/ui_commission.cpp`
+
+The run's state lives on the dial. After a reboot or a dropped connection the
+job carries on, but the screen shows "Lost the connection" and Job Progress
+takes over, with no pen-change prompts. The screen could adopt a running
+`commissioning_full.gcode` by its `SD:` filename and place the stage from the
+percentage; that isn't built.
+
 ## Ideas
 
 ### Smooth spirograph plots

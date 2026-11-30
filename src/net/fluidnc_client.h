@@ -178,6 +178,33 @@ public:
     bool requestSdUpload(const char *name, const String &content);
     UploadState uploadState() const { return uploadState_; }
 
+    // A small text GET from FluidNC's web server -- `path` is everything
+    // after the host, e.g. "/sd/commissioning/commissioning_plan.json" or
+    // a folder listing, "/upload?path=/commissioning". Up to FETCH_MAX
+    // bytes. Handed to networkTask and held while the machine is busy, like
+    // a listing; follow it with fetchState(), then takeFetchedText(). A new
+    // request supersedes one not yet sent; false if one is being sent.
+    static const size_t FETCH_MAX = 16384;
+    bool requestHttpText(const char *path);
+    UploadState fetchState() const { return fetchState_; } // same four states as an upload
+    bool takeFetchedText(String &out);
+
+    // Whether the dial itself asked for the current feed hold ('!' sent
+    // since the last '~' or reset). A Hold the dial didn't ask for came
+    // from the job (M0), the machine, or another client.
+    bool holdRequested() const { return holdRequested_; }
+
+    // Tags a running job announces in (MSG,...) comments -- the
+    // commissioning plot's TPSTAGE:i:N:event and TPPEN:n:NAME:#rrggbb (see
+    // tools/commissioning). Kept apart from lastMessage, which is 56 chars
+    // and filtered for the alarm screen. tpTagSeq() counts tags received;
+    // tpTag(seq, ...) copies tag number `seq` (1-based) while it's still in
+    // the last TP_TAG_SLOTS, and returns false once it has been overwritten.
+    static const int TP_TAG_SLOTS = 8;
+    static const size_t TP_TAG_LEN = 48;
+    uint32_t tpTagSeq() const { return tpTagSeq_; }
+    bool tpTag(uint32_t seq, char *out, size_t outSize) const;
+
     // Internal: bridges the C-style WebSocketsClient event callback back
     // into this instance. Public only because the trampoline needs it;
     // not part of the intended API surface.
@@ -234,6 +261,22 @@ private:
     String uploadBody_;
     void serviceUpload();
     bool postSdFile(const char *name, const String &content);
+
+    // A pending GET; path and body guarded by fileMutex_.
+    volatile UploadState fetchState_ = UploadState::None;
+    volatile bool fetchSending_ = false;
+    char fetchPath_[128] = "";
+    String fetchBody_;
+    void serviceFetch();
+    bool httpGetText(const char *path, String &out);
+
+    volatile bool holdRequested_ = false;
+
+    // Written by networkTask only: the slot first, then the count, so a
+    // reader that sees the count also sees the slot.
+    char tpTags_[TP_TAG_SLOTS][TP_TAG_LEN];
+    volatile uint32_t tpTagSeq_ = 0;
+    bool noteTpTag(const char *line);
 
     // Room for a status report carrying a full-length job path in its SD:
     // field, on top of the position and feed fields.

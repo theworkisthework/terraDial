@@ -37,6 +37,20 @@ public:
     // of your eye the whole time.
     void setPlotting(bool plotting) { plotting_ = plotting; }
 
+    // Something wants a person to come over, and overrides the mode's own
+    // animation (and, like Hold and Alarm, the manual brightness) while it
+    // does -- the commissioning plot's pen-change prompt (ui_commission.h).
+    //   Strobe  flashes `rgb`, alternating with white, twice a second: under
+    //           the 3-flashes-a-second photosensitivity line, and soft-edged.
+    //           The colour says which pen to load.
+    //   Pulse   a slow breath in `rgb`, for when the strobe has gone on long
+    //           enough without anyone coming.
+    //   Sweep   a white sweep round the ring at the user's brightness -- a
+    //           quieter "something's happening" (a home mid-run).
+    enum class Attention : uint8_t { None, Strobe, Pulse, Sweep };
+    void setAttention(Attention a, uint32_t rgb = 0xFFFFFF);
+    Attention attention() const { return attention_; }
+
     // Call every loop iteration; internally time-gated to ~50fps.
     void update();
 
@@ -49,8 +63,12 @@ private:
     int8_t chaseDir_ = 1;
     bool plotting_ = false;
     bool sineTableBuilt_ = false;
+    Attention attention_ = Attention::None;
+    uint32_t attentionRgb_ = 0xFFFFFF;
+    uint32_t attentionAt_ = 0;
 
     void render();
+    bool renderAttention(); // false when there's none to draw
     void fillAll(uint8_t r, uint8_t g, uint8_t b);
 };
 

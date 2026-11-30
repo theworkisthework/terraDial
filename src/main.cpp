@@ -15,6 +15,7 @@
 #include "display/ui_job_progress.h"
 #include "display/ui_park.h"
 #include "display/ui_bedmesh.h"
+#include "display/ui_commission.h"
 #include "display/screen_sleep.h"
 #include "display/ui_brand.h"
 #include "display/demo_badge.h"
@@ -418,6 +419,7 @@ void loop()
     // can walk away to another screen while it runs.
     uiParkUpdate();
     uiBedMeshUpdate(); // same reason: probing outlives a look at another screen
+    uiCommissionUpdate(); // and a commissioning run, which also owns the pen-change prompt
 
     panelRing.setMode(fluidNC.status().mode);
     // FluidNC calls a jog and a plot the same thing (Run); this is the half

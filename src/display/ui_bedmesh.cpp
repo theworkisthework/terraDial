@@ -6,6 +6,7 @@
 #include "ui_pen.h"
 #include "ui_park.h"
 #include "ui_spiro.h"
+#include "ui_commission.h"
 #include "ui_screen_shell.h"
 #include "jog_config.h"
 #include "../config/settings.h"
@@ -394,7 +395,7 @@ namespace
             return;
         }
         if (st.jobActive || st.mode == MachineMode::Run || st.mode == MachineMode::Hold ||
-            st.mode == MachineMode::Homing || uiSpiroPlotActive() || uiParkActive())
+            st.mode == MachineMode::Homing || uiSpiroPlotActive() || uiParkActive() || uiCommissionActive())
         {
             fail("The machine is busy.");
             return;

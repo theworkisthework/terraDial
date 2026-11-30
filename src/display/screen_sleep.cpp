@@ -12,6 +12,9 @@ namespace
 {
     bool asleep = false;
     uint32_t lastActivityAt = 0;
+    // Set when wakeForAttention() lit a dark or branded panel: the next
+    // input is swallowed as though it had done the waking.
+    bool swallowNext = false;
 
     // The ring brightness the user actually chose, saved on the way into
     // sleep so waking restores it rather than leaving the ring stuck at the
@@ -119,6 +122,26 @@ namespace ScreenSleep
 
     void keepAwake() { lastActivityAt = millis(); }
 
+    void wakeForAttention()
+    {
+        bool woke = false;
+        if (UiBrand::isShown())
+        {
+            UiBrand::hide();
+            undimLogo();
+            woke = true;
+        }
+        if (asleep)
+        {
+            wake();
+            woke = true;
+        }
+        lastActivityAt = millis();
+        if (woke) swallowNext = true;
+    }
+
+    void endAttention() { swallowNext = false; }
+
     bool noteInputAndWake()
     {
         lastActivityAt = millis();
@@ -127,6 +150,12 @@ namespace ScreenSleep
         // or branded panel to see what's happening must never also press
         // whatever was underneath.
         bool dismissed = false;
+        if (swallowNext)
+        {
+            // The first touch after wakeForAttention() lit a dark panel.
+            swallowNext = false;
+            dismissed = true;
+        }
         if (UiBrand::isShown())
         {
             UiBrand::hide();

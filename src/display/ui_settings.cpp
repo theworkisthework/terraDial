@@ -855,6 +855,102 @@ else if (WiFi.status() != WL_CONNECTED)
         makeSecondaryButton(card, LUCIDE_PENCIL_RULER " Calibrate bed", calibrateCb);
     }
 
+    // ---- Commissioning plot: the run, and how hard it nags ----
+    // A row of minute chips bound to one setting, like the grid density's.
+    struct MinuteChips
+    {
+        uint8_t *target;
+        const uint8_t *options;
+        int count;
+        lv_obj_t *chips[3];
+        lv_obj_t *lbls[3];
+    };
+    const uint8_t STROBE_OPTIONS[3] = {1, 2, 5};
+    const uint8_t REMIND_OPTIONS[3] = {2, 5, 10};
+    MinuteChips strobeChips = {nullptr, STROBE_OPTIONS, 3, {nullptr}, {nullptr}};
+    MinuteChips remindChips = {nullptr, REMIND_OPTIONS, 3, {nullptr}, {nullptr}};
+
+    void restyleMinuteChips(MinuteChips &row)
+    {
+        for (int i = 0; i < row.count; i++)
+        {
+            bool sel = *row.target == row.options[i];
+            lv_obj_set_style_bg_color(row.chips[i], sel ? Palette::accent() : Palette::bgPanel(), 0);
+            lv_obj_set_style_text_color(row.lbls[i], sel ? Palette::accentFg() : Palette::textMuted(), 0);
+        }
+    }
+
+    void minuteChipCb(lv_event_t *e)
+    {
+        MinuteChips *row = (MinuteChips *)lv_event_get_user_data(e);
+        int i = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
+        *row->target = row->options[i];
+        Config::save();
+        restyleMinuteChips(*row);
+    }
+
+    void addMinuteChips(lv_obj_t *card, const char *label, MinuteChips &row)
+    {
+        lv_obj_t *r = uiMakeRow(card, label);
+        lv_obj_t *chipRow = lv_obj_create(r);
+        lv_obj_set_size(chipRow, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_opa(chipRow, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(chipRow, 0, 0);
+        lv_obj_set_style_pad_all(chipRow, 0, 0);
+        lv_obj_set_style_pad_column(chipRow, px(4), 0);
+        lv_obj_clear_flag(chipRow, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_flex_flow(chipRow, LV_FLEX_FLOW_ROW);
+        for (int i = 0; i < row.count; i++)
+        {
+            lv_obj_t *chip = lv_obj_create(chipRow);
+            lv_obj_set_size(chip, px(38), px(26));
+            lv_obj_set_style_radius(chip, px(13), 0);
+            lv_obj_set_style_border_width(chip, 0, 0);
+            lv_obj_set_style_pad_all(chip, 0, 0);
+            lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_ext_click_area(chip, px(4));
+            lv_obj_set_user_data(chip, (void *)(intptr_t)i);
+            lv_obj_add_event_cb(chip, minuteChipCb, LV_EVENT_CLICKED, &row);
+            lv_obj_t *lbl = lv_label_create(chip);
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%um", row.options[i]);
+            lv_label_set_text(lbl, buf);
+            lv_obj_set_style_text_font(lbl, &UI_FONT_12, 0);
+            lv_obj_center(lbl);
+            row.chips[i] = chip;
+            row.lbls[i] = lbl;
+        }
+        restyleMinuteChips(row);
+    }
+
+    void commissionCb(lv_event_t *e)
+    {
+        (void)e;
+        UiNav::goCommission();
+    }
+
+    void addCommissioningControls(lv_obj_t *card)
+    {
+        makeSectionHeader(card, "COMMISSIONING");
+
+        // At a pen change the ring strobes this long, then pulses slowly,
+        // with a short strobe again every reminder interval.
+        strobeChips.target = &Config::get().penStrobeMin;
+        remindChips.target = &Config::get().penRemindMin;
+        addMinuteChips(card, "Strobe for", strobeChips);
+        addMinuteChips(card, "Remind every", remindChips);
+
+        lv_obj_t *hint = lv_label_create(card);
+        lv_label_set_text(hint, "Put commissioning_full.gcode and its plan in /commissioning on the SD card.");
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(hint, lv_pct(100));
+        lv_obj_set_style_pad_left(hint, 2, 0);
+        lv_obj_set_style_text_font(hint, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_color(hint, Palette::textFaint(), 0);
+
+        makeSecondaryButton(card, LUCIDE_PRINTER " Run commissioning plot", commissionCb);
+    }
+
     lv_obj_t *makeMachineCard()
     {
         lv_obj_t *card = makeCardShell("MACHINE");
@@ -870,6 +966,7 @@ else if (WiFi.status() != WL_CONNECTED)
 
         // After the pen: probing needs pen commands that move Z.
         addBedMeshControls(card);
+        addCommissioningControls(card);
 
         addTerraPixelControls(card);
         refreshHostLabels();

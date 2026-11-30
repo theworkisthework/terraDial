@@ -80,9 +80,32 @@ namespace Haptics
         Serial.printf("[haptics] DRV2605 (id %u) %s\n", status >> 5, present ? "ready" : "failed to configure");
     }
 
+    // The sequence loaded is the detent's, except just after alert().
+    bool alertLoaded = false;
+
     void detent()
     {
-        if (present) writeReg(REG_GO, 1);
+        if (!present) return;
+        if (alertLoaded)
+        {
+            writeReg(REG_WAVESEQ1, EFFECT_DETENT);
+            writeReg(REG_WAVESEQ2, 0);
+            alertLoaded = false;
+        }
+        writeReg(REG_GO, 1);
+    }
+
+    void alert()
+    {
+        if (!present) return;
+        // Effect 14, "Strong Buzz - 100%", twice: long enough to feel
+        // through a pocket or a bench.
+        const uint8_t EFFECT_STRONG_BUZZ = 14;
+        writeReg(REG_WAVESEQ1, EFFECT_STRONG_BUZZ);
+        writeReg(REG_WAVESEQ2, EFFECT_STRONG_BUZZ);
+        writeReg(REG_WAVESEQ2 + 1, 0);
+        alertLoaded = true;
+        writeReg(REG_GO, 1);
     }
 }
 
@@ -92,6 +115,7 @@ namespace Haptics
 {
     void begin() {}
     void detent() {}
+    void alert() {}
 }
 
 #endif

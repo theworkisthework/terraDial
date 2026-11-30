@@ -77,10 +77,65 @@ void PanelRing::fillAll(uint8_t r, uint8_t g, uint8_t b)
     for (int i = 0; i < LED_RING_COUNT; i++) strip.setPixelColor(i, r, g, b);
 }
 
+void PanelRing::setAttention(Attention a, uint32_t rgb)
+{
+    if (a == attention_ && rgb == attentionRgb_) return;
+    if (a != attention_) attentionAt_ = millis();
+    attention_ = a;
+    attentionRgb_ = rgb;
+}
+
+bool PanelRing::renderAttention()
+{
+    uint32_t t = millis() - attentionAt_;
+    uint8_t r = (attentionRgb_ >> 16) & 0xFF, g = (attentionRgb_ >> 8) & 0xFF, b = attentionRgb_ & 0xFF;
+    switch (attention_)
+    {
+        case Attention::Strobe:
+        {
+            // 500ms per flash: colour, then white. Each fades in over 60ms,
+            // holds, and fades out to a dark gap -- a hard square wave is
+            // the harshest version of the same rate.
+            const uint32_t FLASH_MS = 500, EDGE_MS = 60, ON_MS = 330;
+            uint32_t ph = t % FLASH_MS;
+            uint32_t level;
+            if (ph < EDGE_MS) level = 255 * ph / EDGE_MS;
+            else if (ph < EDGE_MS + ON_MS) level = 255;
+            else if (ph < 2 * EDGE_MS + ON_MS) level = 255 - 255 * (ph - EDGE_MS - ON_MS) / EDGE_MS;
+            else level = 0;
+            strip.setBrightness((uint8_t)level);
+            if ((t / FLASH_MS) % 2) fillAll(255, 255, 255);
+            else fillAll(r, g, b);
+            return true;
+        }
+        case Attention::Pulse:
+            strip.setBrightness(beat(15, 15, 170)); // 4s a breath
+            fillAll(r, g, b);
+            return true;
+        case Attention::Sweep:
+        {
+            strip.setBrightness((brightnessPct_ * 255) / 100);
+            const uint32_t SWEEP_MS = 900;
+            int head = (int)((t % SWEEP_MS) * LED_RING_COUNT / SWEEP_MS);
+            for (int i = 0; i < LED_RING_COUNT; i++)
+            {
+                // A short tail behind the head, the rest dark.
+                int behind = (head - i + LED_RING_COUNT) % LED_RING_COUNT;
+                uint8_t v = behind == 0 ? 255 : (behind < LED_RING_COUNT / 4 + 1 ? 255 / (behind * 3) : 0);
+                strip.setPixelColor(i, v, v, v);
+            }
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
 void PanelRing::render()
 {
     uint32_t t = millis();
     uint8_t userBright = (brightnessPct_ * 255) / 100;
+    if (renderAttention()) return;
 
     switch (mode_)
     {
@@ -199,6 +254,12 @@ void PanelRing::update()
 void PanelRing::begin() {}
 
 void PanelRing::setMode(MachineMode mode) { mode_ = mode; }
+
+void PanelRing::setAttention(Attention a, uint32_t rgb)
+{
+    attention_ = a;
+    attentionRgb_ = rgb;
+}
 
 void PanelRing::setBrightness(uint8_t percent) { brightnessPct_ = percent > 100 ? 100 : percent; }
 

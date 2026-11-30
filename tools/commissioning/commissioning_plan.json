@@ -1,0 +1,68 @@
+{
+ "version": 1,
+ "file": "commissioning_full.gcode",
+ "totalLines": 25371,
+ "totalBytes": 505204,
+ "events": [
+  {
+   "name": "H1",
+   "kind": "home",
+   "pen": "BLACK",
+   "colour": "#111111",
+   "startLine": 7,
+   "lines": 12601,
+   "startByte": 288,
+   "bytes": 238581
+  },
+  {
+   "name": "H2",
+   "kind": "home",
+   "pen": "BLACK",
+   "colour": "#111111",
+   "startLine": 12608,
+   "lines": 1137,
+   "startByte": 238869,
+   "bytes": 16891
+  },
+  {
+   "name": "C2",
+   "kind": "pen",
+   "pen": "RED",
+   "colour": "#d22b2b",
+   "startLine": 13745,
+   "lines": 4637,
+   "startByte": 255760,
+   "bytes": 106185
+  },
+  {
+   "name": "H3",
+   "kind": "home",
+   "pen": "RED",
+   "colour": "#d22b2b",
+   "startLine": 18382,
+   "lines": 1205,
+   "startByte": 361945,
+   "bytes": 18687
+  },
+  {
+   "name": "C3",
+   "kind": "pen",
+   "pen": "BLUE",
+   "colour": "#1f5fd6",
+   "startLine": 19587,
+   "lines": 4570,
+   "startByte": 380632,
+   "bytes": 106095
+  },
+  {
+   "name": "H4",
+   "kind": "home",
+   "pen": "BLUE",
+   "colour": "#1f5fd6",
+   "startLine": 24157,
+   "lines": 1214,
+   "startByte": 486727,
+   "bytes": 18477
+  }
+ ]
+}
