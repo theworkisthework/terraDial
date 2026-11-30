@@ -454,6 +454,19 @@ namespace
         if (!plot.active) return;
         const FluidNCStatus &st = fluidNC.status();
 
+        // Diagnostics for stalls on FluidNC 4.1.1: where the plot is, what
+        // it's waiting for, and whether the head is moving.
+        static uint32_t lastDiagAt = 0;
+        if (millis() - lastDiagAt >= 2000)
+        {
+            lastDiagAt = millis();
+            Serial.printf("[spiro] phase %d line %d/%d ticket %s %lums | mode %d pos %.2f,%.2f,%.2f | %s\n",
+                          (int)plot.phase, plot.next, plot.total,
+                          plot.ticket ? (fluidNC.ackState(plot.ticket) == FluidNCClient::AckState::Pending ? "pending" : "answered") : "none",
+                          plot.ticket ? (unsigned long)(millis() - plot.ticketAt) : 0UL, (int)st.mode,
+                          (double)st.mposX, (double)st.mposY, (double)st.mposZ, fluidNC.channelCounts().c_str());
+        }
+
         if (!st.connected) { stopPlot("Stopped: connection lost"); return; }
         if (plot.phase > Phase::Stream) { finish(st); return; }
         if (!prepare(st)) return;

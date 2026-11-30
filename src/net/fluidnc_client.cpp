@@ -969,6 +969,7 @@ void FluidNCClient::handleLine(char *line)
         return;
     }
 
+    strncpy(lastReport_, line, sizeof(lastReport_) - 1);
     char *end = strpbrk(line + 1, "|>");
     if (!end) return;
     char saved = *end;

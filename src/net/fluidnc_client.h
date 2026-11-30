@@ -203,6 +203,14 @@ public:
     static const int TP_TAG_SLOTS = 8;
     static const size_t TP_TAG_LEN = 48;
     uint32_t tpTagSeq() const { return tpTagSeq_; }
+
+    // Diagnostics: lines sent and replies counted on this connection, the
+    // tracked line's reply number, and the raw status report last seen.
+    String channelCounts() const
+    {
+        return "sent " + String(linesSent_) + " acks " + String(acksReceived_) + " tracked #" +
+               String(trackedAckIndex_) + (trackedPending_ ? " pending" : "") + " | " + String(lastReport_);
+    }
     bool tpTag(uint32_t seq, char *out, size_t outSize) const;
 
     // Internal: bridges the C-style WebSocketsClient event callback back
@@ -281,6 +289,7 @@ private:
     // Room for a status report carrying a full-length job path in its SD:
     // field, on top of the position and feed fields.
     char lineBuf_[512];
+    char lastReport_[160] = ""; // diagnostics only
     size_t lineLen_ = 0;
 
     // Deferred half of home(): $X goes out immediately, $H waits for
