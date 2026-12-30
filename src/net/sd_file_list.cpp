@@ -13,7 +13,13 @@ namespace
             size_t slen = strlen(suffix);
             return len >= slen && strcasecmp(name + len - slen, suffix) == 0;
         };
-        return endsWithCi(".gcode") || endsWithCi(".nc") || endsWithCi(".g");
+        // The names CAM and plotter software give G-code. Only G-code:
+        // anything else listed here would fail when run.
+        static const char *const EXTS[] = {".gcode", ".nc",  ".g",   ".gc", ".gco",
+                                           ".ngc",   ".tap", ".cnc", ".ncc"};
+        for (const char *ext : EXTS)
+            if (endsWithCi(ext)) return true;
+        return false;
     }
 
     // Folders nobody means to open: Windows' per-volume index (which
